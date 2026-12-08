@@ -310,9 +310,14 @@ _RETRY_KEYS = {"attempts", "backoff_seconds"}
 
 
 def _validate_callback_delivery(response: dict[str, Any], where: str) -> None:
+    # Same conversion as the handler (push.py), so everything that worked before still loads ("5" too).
     delay = response.get("callback_delay_seconds", 0)
-    if isinstance(delay, bool) or not isinstance(delay, (int, float)) or not 0 <= delay < math.inf:
-        raise ValueError(f"{where}: 'callback_delay_seconds' must be a number of seconds, 0 or more (got {delay!r})")
+    try:
+        delay_ok = math.isfinite(float(delay))
+    except (TypeError, ValueError):
+        delay_ok = False
+    if not delay_ok:
+        raise ValueError(f"{where}: 'callback_delay_seconds' must be a number of seconds (got {delay!r})")
     headers = response.get("callback_headers")
     if headers is not None and not isinstance(headers, dict):
         raise ValueError(f"{where}: 'callback_headers' must be a mapping of header name to value")
@@ -411,7 +416,7 @@ def _parse_endpoint(
             raise ValueError(f"{where}: 'generates_id: true' needs 'id_header' + 'id_header_value' or 'id_body_field'")
 
     step = raw.get("step")
-    if pattern == "polling" and (isinstance(step, bool) or not isinstance(step, int)):
+    if pattern == "polling" and (step is None or isinstance(step, (dict, list))):
         raise ValueError(f"{where}: a polling endpoint needs a 'step' number (got {step!r})")
 
     raw_validate = raw.get("validate")
@@ -515,17 +520,19 @@ def _parse_datapoint(raw: dict[str, Any], partner: str, warns: list[str] | None 
                 )
         if "cursor_ttl_seconds" in raw_pagination:
             ttl = raw_pagination["cursor_ttl_seconds"]
-            if isinstance(ttl, bool) or not isinstance(ttl, int) or ttl < 0:
+            try:
+                int(ttl)  # same conversion as the handler (paginated.py): "3600" keeps working
+            except (TypeError, ValueError, OverflowError):
                 raise ValueError(
                     f"Datapoint '{name}' in partner '{partner}': 'pagination.cursor_ttl_seconds' must be a "
-                    f"whole number of seconds, 0 (never expires) or more (got {ttl!r})"
-                )
+                    f"number of seconds, 0 for cursors that never expire (got {ttl!r})"
+                ) from None
         pagination = raw_pagination
 
     endpoints = [_parse_endpoint(e, pattern, pagination, warns) for e in raw_endpoints]
     if pattern == "polling":
         steps = [ep.step for ep in endpoints]
-        repeated = sorted({s for s in steps if steps.count(s) > 1})
+        repeated = sorted({s for s in steps if steps.count(s) > 1}, key=str)
         if repeated:
             raise ValueError(
                 f"Datapoint '{name}' in partner '{partner}': step number(s) {repeated} are used by more than "

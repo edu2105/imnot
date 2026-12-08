@@ -154,17 +154,17 @@ datapoints:
         ),
         (
             _PAGINATED.format(
-                pagination="{style: cursor, items_field: items, cursor_field: next, cursor_ttl_seconds: -1}"
+                pagination="{style: cursor, items_field: items, cursor_field: next, cursor_ttl_seconds: [1]}"
             ),
             "cursor_ttl_seconds",
         ),
         (_CALLBACK.format(delay='"5s"'), "callback_delay_seconds"),
-        (_CALLBACK.format(delay="-1"), "callback_delay_seconds"),
         (_CALLBACK.format(delay=".inf"), "callback_delay_seconds"),
-        (_CALLBACK.format(delay="true"), "callback_delay_seconds"),
+        (_CALLBACK.format(delay=".nan"), "callback_delay_seconds"),
+        (_CALLBACK.format(delay="[1]"), "callback_delay_seconds"),
+        (_POLLING.format(step1='step: "1"', step2='step: "1"'), "step number"),
         (_POLLING.format(step1="step: 1", step2="step: 1"), r"step number\(s\) \[1\]"),
         (_POLLING.format(step1="step: 1", step2="description: x"), "needs a 'step' number"),
-        (_POLLING.format(step1="step: one", step2="step: 2"), "needs a 'step' number"),
     ],
 )
 def test_yaml_that_used_to_fail_at_runtime_is_rejected_by_the_loader(text, message):
@@ -176,6 +176,11 @@ def test_yaml_that_used_to_fail_at_runtime_is_rejected_by_the_loader(text, messa
 def test_valid_values_of_the_new_checks_still_load():
     parse_partner_yaml(_CALLBACK.format(delay="0.5"), strict=True)
     parse_partner_yaml(_CALLBACK.format(delay="3"), strict=True)
+    # Quoted numbers and other values the handlers always converted fine keep loading.
+    parse_partner_yaml(_CALLBACK.format(delay='"5"'), strict=True)
+    parse_partner_yaml(_POLLING.format(step1='step: "1"', step2='step: "2"'), strict=True)
+    quoted = '{style: cursor, items_field: items, cursor_field: next, cursor_ttl_seconds: "3600"}'
+    parse_partner_yaml(_PAGINATED.format(pagination=quoted), strict=True)
     parse_partner_yaml(_POLLING.format(step1="step: 1", step2="step: 2"), strict=True)
     for ttl in (0, 60):
         pagination = f"{{style: cursor, items_field: items, cursor_field: next, cursor_ttl_seconds: {ttl}}}"
