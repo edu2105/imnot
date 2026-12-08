@@ -9,13 +9,17 @@ export PATH="$PWD/.venv/bin:$PATH"   # E2E calls `imnot`; use the venv one, not 
 status=0
 
 echo "== Lint"
-ruff check imnot/ tests/ && ruff format --check imnot/ tests/ || status=1
+ruff check imnot/ tests/ docs/recipes/ && ruff format --check imnot/ tests/ docs/recipes/ || status=1
 
 echo "== Security (bandit)"
 out=$(bandit -r imnot/ -q -f screen 2>&1) || { status=1; echo "$out"; }
 
 echo "== Tests"
 pytest -q --cov=imnot --cov-report=term-missing:skip-covered 2>&1 | tail -n 25
+[[ ${PIPESTATUS[0]} -eq 0 ]] || status=1
+
+echo "== Recipes (docs/recipes)"
+pytest -q docs/recipes 2>&1 | tail -n 3
 [[ ${PIPESTATUS[0]} -eq 0 ]] || status=1
 
 if [[ "${1:-}" != "--quick" ]]; then

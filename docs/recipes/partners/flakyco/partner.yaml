@@ -1,0 +1,30 @@
+# Recipe: an API that fails or rate-limits, so you can test your retries.
+partner: flakyco
+description: API that misbehaves on purpose (fictional)
+
+datapoints:
+  - name: availability
+    pattern: fetch
+    endpoints:
+      - method: GET
+        path: /flakyco/v1/availability
+        fail:                                # the first 2 calls of each test fail, then it recovers
+          status: 503
+          first_n: 2
+          headers: {Retry-After: 0}
+          body: {error: unavailable}
+        response:
+          status: 200
+
+  - name: quotes
+    pattern: fetch
+    endpoints:
+      - method: GET
+        path: /flakyco/v1/quotes
+        rate_limit:                          # a real ceiling: the 4th call within a minute gets a 429
+          requests_per_minute: 3
+          error:
+            status: 429
+            body: {error: too_many_requests, retry_in_seconds: "{{retry_after}}"}
+        response:
+          status: 200

@@ -271,8 +271,8 @@ returns `404`. Works the same with session payloads and with `payloads/reservati
 fetches the result, with any number of steps in between.
 
 **How it works:** steps are defined as an ordered list in YAML. Behavior is opt-in via
-two response-level flags. imnot never simulates a "not ready yet" state — every status
-step responds as completed immediately.
+two response-level flags. Every status step responds as completed right away, unless it has
+a [`pending:`](#pending-responses-status-and-fetch-steps) block.
 
 **Required endpoints:** two or more, each with a `step` number.
 

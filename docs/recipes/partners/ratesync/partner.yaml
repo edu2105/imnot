@@ -1,0 +1,35 @@
+# Recipe: an API behind an OAuth token, with a list you read page by page with a cursor.
+partner: ratesync
+description: Rates API with OAuth and cursor pagination (fictional)
+
+datapoints:
+  - name: token
+    pattern: oauth
+    endpoints:
+      - method: POST
+        path: /ratesync/oauth/token
+        response:
+          status: 200
+          token_type: Bearer
+          expires_in: 3600
+
+  - name: rates
+    pattern: paginated
+    pagination:
+      style: cursor
+      items_field: data
+      cursor_field: next_cursor              # null on the last page
+      has_more_field: has_more
+    endpoints:
+      - method: GET
+        path: /ratesync/v1/rates
+        validate:                            # a call without the token is rejected, like the real API
+          headers:
+            Authorization:
+              required: true
+              pattern: '^Bearer .+'
+          error:
+            status: 401
+            body: {error: invalid_token, message: "{{message}}"}
+        response:
+          status: 200

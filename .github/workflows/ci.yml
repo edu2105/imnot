@@ -25,10 +25,10 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Lint
-        run: ruff check imnot/ tests/
+        run: ruff check imnot/ tests/ docs/recipes/
 
       - name: Format check
-        run: ruff format --check imnot/ tests/
+        run: ruff format --check imnot/ tests/ docs/recipes/
 
       - name: Security scan
         run: |
@@ -65,6 +65,9 @@ jobs:
 
       - name: Run tests
         run: pytest --cov=imnot --cov-report=xml
+
+      - name: Run the recipes (docs/recipes)
+        run: pytest docs/recipes
 
       - name: Upload coverage
         if: matrix.python-version == '3.13'
