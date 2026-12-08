@@ -132,6 +132,8 @@ def test_global_upload_with_the_session_header_is_refused_and_stores_nothing(cli
 
     # The two right ways still work.
     assert client.post("/imnot/admin/shop/report/payload", json={"who": "all"}).status_code == 200
+    empty = client.post("/imnot/admin/shop/report/payload", json={"who": "all"}, headers={"X-Imnot-Session": ""})
+    assert empty.status_code == 200  # an empty header is no session, as on /payload/session
     s = client.post("/imnot/admin/shop/report/payload/session", json={"who": "me"}, headers={"X-Imnot-Session": "s1"})
     assert s.json() == {"session_id": "s1"}
     assert client.get("/imnot/admin/shop/report/payload", headers={"X-Imnot-Session": "s1"}).status_code == 200

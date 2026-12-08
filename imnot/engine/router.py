@@ -417,7 +417,7 @@ def _register_admin_routes(
         return JSONResponse(status_code=422, content={"detail": problem[0].upper() + problem[1:]})
 
     async def upload_global(request: Request) -> JSONResponse:
-        if request.headers.get("X-Imnot-Session") is not None:
+        if request.headers.get("X-Imnot-Session"):  # an empty header counts as absent, as in upload_session
             # Easy mistake, and on a shared instance it replaced everybody's payload without a word.
             return JSONResponse(
                 status_code=400,
