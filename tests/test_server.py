@@ -83,9 +83,13 @@ def test_full_session_flow(client):
     assert r3.status_code == 200
     assert r3.json() == {"reportId": "RPT-SES"}
 
-    # Same UUID without session header → no global payload → 404
+    # Same UUID without the header: the id remembers the session of its submit (issue #115.3)
     r_no_session = client.get(f"/staylink/reports/{uuid}")
-    assert r_no_session.status_code == 404
+    assert r_no_session.json() == {"reportId": "RPT-SES"}
+
+    # Submitted without a session → global payload (none here → 404), whatever the fetch header says
+    plain = client.post("/staylink/reports").headers["Location"].split("/")[-1]
+    assert client.get(f"/staylink/reports/{plain}", headers={"X-Imnot-Session": session_id}).status_code == 404
 
 
 def test_multiple_app_instances_do_not_share_state(tmp_path):

@@ -6,7 +6,8 @@ Responsibilities:
 - Store and retrieve global payloads keyed by (partner, datapoint).
 - Create sessions and store per-session payloads keyed by (session_id, partner, datapoint).
 - Look up the correct payload for an incoming request given an optional session_id.
-- Map async request UUIDs to their originating session so fetch steps can resolve the right payload.
+- Map async request UUIDs to their originating session so fetch steps can resolve the right payload
+  (the polling handlers use the stored session, not the header of the fetch request).
 - List active sessions for the admin API.
 """
 

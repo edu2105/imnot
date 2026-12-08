@@ -319,12 +319,40 @@ async def test_fetch_no_payload_returns_404(fetch_handler, store):
 
 
 @pytest.mark.asyncio
-async def test_fetch_session_header_but_no_session_payload_returns_404(fetch_handler, store):
+async def test_fetch_uses_the_session_of_the_submit_not_the_fetch_header(fetch_handler, store):
+    """Issue #115.3: the id remembers its session; the header of the fetch request is not used."""
     store.store_global_payload("partner", "job", {"source": "global"})
-    async_uuid = store.register_async_request("partner", "job", session_id=None)
+    session_id = store.store_session_payload("partner", "job", {"source": "session"})
+    global_uuid = store.register_async_request("partner", "job", session_id=None)
+    session_uuid = store.register_async_request("partner", "job", session_id=session_id)
 
-    response = await fetch_handler(_request_with_id(async_uuid, session_id="ghost-session"))
+    # Submitted without a session: global payload, whatever header the fetch carries.
+    response = await fetch_handler(_request_with_id(global_uuid, session_id="ghost-session"))
+    assert response.status_code == 200 and json.loads(response.body) == {"source": "global"}
+    # Submitted in a session: that session's payload, also when the poller drops the header.
+    for header in (None, session_id, "ghost-session"):
+        response = await fetch_handler(_request_with_id(session_uuid, session_id=header))
+        assert json.loads(response.body) == {"source": "session"}
+
+
+@pytest.mark.asyncio
+async def test_fetch_of_a_session_submit_without_session_payload_returns_404(fetch_handler, store):
+    store.store_global_payload("partner", "job", {"source": "global"})
+    async_uuid = store.register_async_request("partner", "job", session_id="ghost-session")
+
+    response = await fetch_handler(_request_with_id(async_uuid))  # never the global payload
     assert response.status_code == 404
+    assert "ghost-session" in json.loads(response.body)["detail"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_of_an_id_from_another_datapoint_returns_404(fetch_handler, store):
+    store.store_global_payload("partner", "job", {"source": "global"})
+    for partner, datapoint in (("partner", "other"), ("other", "job")):
+        foreign = store.register_async_request(partner, datapoint, session_id=None)
+        response = await fetch_handler(_request_with_id(foreign))
+        assert response.status_code == 404
+        assert json.loads(response.body) == {"detail": f"Unknown request ID: {foreign}"}
 
 
 # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from imnot.engine.egress import CallbackPolicy
 from imnot.engine.session_store import SessionStore
 from imnot.engine.stress import StressStore, _active_runs, _new_id, compute_total_requests, run_stress
 
@@ -18,6 +19,7 @@ _http_logger = logging.getLogger("imnot.http")
 MIN_RATE_PER_SECOND = 0.01
 MAX_RATE_PER_SECOND = 1000.0
 MAX_TOTAL_REQUESTS = 100_000
+_run_tasks: set[asyncio.Task] = set()  # running Load Test tasks, see start_run
 
 
 def register_stress_routes(app: FastAPI, store: SessionStore, stress_store: StressStore) -> None:
@@ -100,6 +102,12 @@ def register_stress_routes(app: FastAPI, store: SessionStore, stress_store: Stre
             return JSONResponse(status_code=422, content={"detail": f"target_url is required in {mode} mode"})
         if urlparse(target_url).scheme not in ("http", "https"):
             return JSONResponse(status_code=422, content={"detail": "target_url must use the http or https scheme"})
+        # The same egress rules as callback deliveries: never link-local/metadata, and only the allowed
+        # hosts when IMNOT_CALLBACK_ALLOWED_HOSTS is set. Checked once, here; the run follows no redirects.
+        policy: CallbackPolicy = getattr(request.app.state, "callback_policy", None) or CallbackPolicy()
+        problem = await policy.problem(target_url)
+        if problem:
+            return JSONResponse(status_code=422, content={"detail": f"target_url {problem}"})
         if mode != "partner":
             target_desc = target_url
 
@@ -115,7 +123,11 @@ def register_stress_routes(app: FastAPI, store: SessionStore, stress_store: Stre
             total_requests,
             client_host,
         )
-        asyncio.create_task(run_stress(run_id, config, store, stress_store))
+        # Keep a reference until it ends: the event loop only holds a weak one, so a running task
+        # could be garbage-collected mid-run.
+        task = asyncio.create_task(run_stress(run_id, config, store, stress_store))
+        _run_tasks.add(task)
+        task.add_done_callback(_run_tasks.discard)
         return JSONResponse(status_code=201, content={"run_id": run_id, "status": "pending"})
 
     async def list_runs(request: Request) -> JSONResponse:
