@@ -8,6 +8,8 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Literal, Mapping
 
+from imnot.engine.limits import DEFAULT_MAX_REQUEST_BYTES
+
 
 @dataclass
 class ServerConfig:
@@ -48,7 +50,7 @@ class MetricsConfig:
 
 @dataclass
 class LimitsConfig:
-    max_request_bytes: int = 16 * 1024 * 1024  # a larger request body gets 413 (engine/limits.py)
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES  # a larger request body gets 413 (engine/limits.py)
 
 
 @dataclass
