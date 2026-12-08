@@ -21,6 +21,12 @@ dependencies = [
     "httpx>=0.27.0",      # outbound callbacks (push pattern) + TestClient in tests
 ]
 
+classifiers = [
+    "Framework :: Pytest",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Testing",
+]
+
 [project.urls]
 Homepage = "https://github.com/edu2105/imnot"
 Repository = "https://github.com/edu2105/imnot"
@@ -29,6 +35,11 @@ Changelog = "https://github.com/edu2105/imnot/blob/main/CHANGELOG.md"
 
 [project.scripts]
 imnot = "imnot.cli:cli"
+
+# pytest loads this plugin wherever imnot is installed (fixtures `imnot` and `imnot_session`, docs/pytest.md).
+# pytest itself is not a dependency: only pytest ever imports that module.
+[project.entry-points.pytest11]
+imnot = "imnot.pytest_plugin"
 
 [project.optional-dependencies]
 dev = [
