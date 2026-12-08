@@ -1,7 +1,12 @@
 # Partner YAML Authoring Guide
 
-This guide is the single reference for creating a imnot partner definition.
-Read it fully before writing or generating any `partner.yaml` file.
+This guide is the full reference for imnot partner definitions. You do not need to read it all:
+
+- **Writing your first mock?** Start with [Your first mock in 5 minutes](../docs/first-mock.md), then come back for the pattern you need.
+- **Looking something up?** Jump to the pattern ([Patterns](#patterns)) or the feature (validation, failures, rate limits) in question.
+- **Generating YAML with an AI assistant?** Give it this whole file; see [the guidance at the end](#guidance-for-ai-assisted-yaml-generation).
+
+Two words used everywhere: a **partner** is the external API you are mocking; a **datapoint** is one resource of that API (reservations, a token), with its own answer and URLs.
 
 ---
 

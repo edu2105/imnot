@@ -109,9 +109,11 @@ Output only the YAML — no code, no explanation.
 
 | Topic | Doc |
 |-------|-----|
+| Your first mock in 5 minutes | [docs/first-mock.md](docs/first-mock.md) |
 | Pattern reference | [docs/patterns.md](docs/patterns.md) |
 | Admin API reference | [docs/admin-api.md](docs/admin-api.md) |
 | pytest fixtures & Python client | [docs/pytest.md](docs/pytest.md) |
+| Running in CI (GitHub Actions, testcontainers) | [docs/ci.md](docs/ci.md) |
 | Load Test | [docs/load-test.md](docs/load-test.md) |
 | CLI & configuration | [docs/cli.md](docs/cli.md) |
 | Docker & deployment | [docs/deployment.md](docs/deployment.md) |
