@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "imnot"
-version = "1.9.0"
+version = "1.10.0"
 description = "Mock third-party APIs with async flows (polling, signed webhooks, OAuth, pagination, failures) for integration tests. YAML-defined, per-test isolation, pytest plugin."
 readme = "README.md"
 requires-python = ">=3.11"
