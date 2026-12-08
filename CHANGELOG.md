@@ -4,6 +4,33 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.10.0] - 2026-12-08
+
+### Added
+
+- Pytest plugin and Python client ([c541bb0](https://github.com/edu2105/imnot/commit/c541bb0d940c2b067f582af7a3563f7cae352c58))
+
+### Changed
+
+- One default for max_request_bytes ([491785c](https://github.com/edu2105/imnot/commit/491785c3313b5d033d8a5a2edc9088a8506e749f))
+
+### Documentation
+
+- Recipes by flow, each with a partner.yaml and a test that runs in CI ([8b72f54](https://github.com/edu2105/imnot/commit/8b72f549f51814a45e0629d74166102823603726))
+- README first screen shows the problem, a demo and a working example ([3e633d0](https://github.com/edu2105/imnot/commit/3e633d0595482767bf0785ac10efeeb9a3784afa))
+- Version placeholder, container logs on a failed start, files imnot start creates ([69e7427](https://github.com/edu2105/imnot/commit/69e742719d6319ca32b972dc7679ad47f60e3ab6))
+- First mock in 5 minutes, CI recipes, glossary ([ef3a437](https://github.com/edu2105/imnot/commit/ef3a4379c6afc1dacacf5a1c00f26fe78b909256))
+- The admin UI and API are open unless IMNOT_ADMIN_KEY is set ([46257eb](https://github.com/edu2105/imnot/commit/46257ebbc026cd99105449c2d31f7a9796ffc181))
+
+### Fixed
+
+- An empty X-Imnot-Session on the global upload counts as absent; E2E follows the polling session rule ([8d72472](https://github.com/edu2105/imnot/commit/8d724722cd5677e94fb255b05078a839d92f334c))
+- Polling ids keep their session, session header trap on global upload, callback and Load Test hardening ([678391d](https://github.com/edu2105/imnot/commit/678391daf20fcac548c5d5e4436a28d409c7589f))
+- Reject only the values that failed at runtime ([6eba080](https://github.com/edu2105/imnot/commit/6eba080a716668a78abbd9e1bab6557841b282f8))
+- Reserve imnot's own paths, reject YAML that failed at runtime, apply force edits whole ([cf8f655](https://github.com/edu2105/imnot/commit/cf8f65550af1c278b630e3227e87b1b9a351a30e))
+- Bound what unauthenticated traffic can make imnot keep (request size, journal, counters, rows) ([dd167f2](https://github.com/edu2105/imnot/commit/dd167f2d13228bb3098d892b1d84240aac7c6c6a))
+- Run docs/recipes as its own pytest project ([3a14b7e](https://github.com/edu2105/imnot/commit/3a14b7e1228cf4ee3e6c9594bd8202762f0a4055))
+
 ## [1.9.0] - 2026-11-19
 
 ### Added

@@ -46,7 +46,7 @@ jobs:
           docker run -d --name imnot -p 127.0.0.1:8000:8000 \
             -v "$PWD/partners:/app/partners:ro" \
             -e IMNOT_STATELESS=1 -e IMNOT_STRICT=1 \
-            ghcr.io/edu2105/imnot:<version>
+            ghcr.io/edu2105/imnot:1.10.0
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/healthz
 
       - name: Run the tests
@@ -93,7 +93,7 @@ PARTNERS = Path(__file__).parent / "partners"
 @pytest.fixture(scope="session")
 def imnot():
     container = (
-        DockerContainer("ghcr.io/edu2105/imnot:<version>")
+        DockerContainer("ghcr.io/edu2105/imnot:1.10.0")
         .with_env("IMNOT_STATELESS", "1")
         .with_env("IMNOT_STRICT", "1")
         .with_volume_mapping(str(PARTNERS), "/app/partners", "ro")
