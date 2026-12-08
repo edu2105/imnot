@@ -24,7 +24,7 @@ header (`imnot_session.headers`, i.e. `{"X-Imnot-Session": "<id>"}`) on every re
 
 1. `pip install imnot` in the environment that runs your tests.
 2. Have a `partners/` directory next to your `pytest.ini` / `pyproject.toml` (the pytest rootdir).
-   `imnot init` creates one with three examples; the [authoring guide](../partners/README.md) explains the file.
+   `imnot init` creates one with three examples; [Your first mock](first-mock.md) explains the file.
 
 In another place? Say where, relative to the rootdir:
 
@@ -98,7 +98,7 @@ pytest --imnot-url http://localhost:8000      # or: IMNOT_URL=http://localhost:8
 
 If that server has an admin key, set `IMNOT_ADMIN_KEY` in the environment of the test run. This is
 also the way to go with `pytest-xdist` (otherwise each worker starts its own server, which works but
-costs a second per worker), and for a server running in Docker in CI.
+costs a second per worker), and for a server running in Docker in CI ([ci.md](ci.md)).
 
 ## Turning it off
 
