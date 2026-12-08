@@ -8,6 +8,8 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Literal, Mapping
 
+from imnot.engine.limits import DEFAULT_MAX_REQUEST_BYTES
+
 
 @dataclass
 class ServerConfig:
@@ -47,12 +49,18 @@ class MetricsConfig:
 
 
 @dataclass
+class LimitsConfig:
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES  # a larger request body gets 413 (engine/limits.py)
+
+
+@dataclass
 class ImnotConfig:
     server: ServerConfig = field(default_factory=ServerConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     pagination: PaginationConfig = field(default_factory=PaginationConfig)
     ui: UIConfig = field(default_factory=UIConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
+    limits: LimitsConfig = field(default_factory=LimitsConfig)
 
 
 def _from_dict(cls, data: dict):
@@ -67,7 +75,7 @@ class ConfigError(ValueError):
 # Every key of these imnot.toml sections can also be set as IMNOT_<SECTION>_<KEY> (e.g. IMNOT_LOGGING_FORMAT,
 # IMNOT_UI_ENABLED), so a container needs no imnot.toml. [server] is not here: its settings already have
 # their own names (IMNOT_BIND_HOST, IMNOT_DB_PATH…, see cli.py), and one setting gets one name.
-ENV_SECTIONS = ("logging", "pagination", "ui", "metrics")
+ENV_SECTIONS = ("logging", "pagination", "ui", "metrics", "limits")
 # Kubernetes injects <SERVICE>_SERVICE_HOST, <SERVICE>_PORT, <SERVICE>_PORT_8000_TCP… for every Service in the
 # namespace: a Service named "imnot-ui" gives IMNOT_UI_PORT, "imnot-ui-backend" IMNOT_UI_BACKEND_SERVICE_HOST…
 # Those are skipped, not errors (no real setting ends in _PORT or _SERVICE_HOST).
@@ -118,7 +126,7 @@ def load_config(path: Path | None, environ: Mapping[str, str] | None = None) -> 
     """Load imnot.toml from *path* (all defaults if None or absent), then apply IMNOT_<SECTION>_<KEY> overrides.
 
     Raises ConfigError for an unknown or malformed IMNOT_LOGGING_* / IMNOT_PAGINATION_* / IMNOT_UI_* /
-    IMNOT_METRICS_* variable.
+    IMNOT_METRICS_* / IMNOT_LIMITS_* variable, and for a ``[limits] max_request_bytes`` below 1.
     """
     config = ImnotConfig()
     if path is not None and path.exists():
@@ -130,6 +138,10 @@ def load_config(path: Path | None, environ: Mapping[str, str] | None = None) -> 
             pagination=_from_dict(PaginationConfig, data.get("pagination", {})),
             ui=_from_dict(UIConfig, data.get("ui", {})),
             metrics=_from_dict(MetricsConfig, data.get("metrics", {})),
+            limits=_from_dict(LimitsConfig, data.get("limits", {})),
         )
     _apply_env(config, os.environ if environ is None else environ)
+    limit = config.limits.max_request_bytes
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ConfigError(f"[limits] max_request_bytes = {limit!r}: expected a number of bytes, 1 or more")
     return config

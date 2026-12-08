@@ -45,7 +45,7 @@ Every `imnot start` option can also come from the environment. Precedence: flag,
 | `IMNOT_REQUIRE_ADMIN_KEY` | `--require-admin-key` | Exit 1 when no admin key is set. For shared deployments |
 | `IMNOT_CALLBACK_ALLOWED_HOSTS` | `--callback-allowed-hosts` | Comma-separated host names, `*.` suffixes and CIDRs (`orders.team-a,*.team-a.svc.cluster.local,10.20.0.0/16`). When set, a `callback` submit to anything else gets `422`. Link-local and cloud metadata addresses are refused with or without it |
 
-Every key of the `[logging]`, `[pagination]`, `[ui]` and `[metrics]` sections of `imnot.toml` can also be set as `IMNOT_<SECTION>_<KEY>`, and the variable wins over the file:
+Every key of the `[logging]`, `[pagination]`, `[ui]`, `[metrics]` and `[limits]` sections of `imnot.toml` can also be set as `IMNOT_<SECTION>_<KEY>`, and the variable wins over the file:
 
 | Variable | `imnot.toml` key | Values |
 |---|---|---|
@@ -57,8 +57,9 @@ Every key of the `[logging]`, `[pagination]`, `[ui]` and `[metrics]` sections of
 | `IMNOT_UI_ENABLED` | `[ui] enabled` | true/false as above |
 | `IMNOT_UI_DEFAULT_THEME` | `[ui] default_theme` | `light`, `dark` or `system` |
 | `IMNOT_METRICS_ENABLED` | `[metrics] enabled` | true/false; Prometheus metrics at `/imnot/metrics` ([below](#metrics)) |
+| `IMNOT_LIMITS_MAX_REQUEST_BYTES` | `[limits] max_request_bytes` | a number of bytes, default `16777216` (16 MiB); a larger request body gets `413` ([below](#limits)) |
 
-An unknown `IMNOT_LOGGING_*` / `IMNOT_PAGINATION_*` / `IMNOT_UI_*` / `IMNOT_METRICS_*` name or a value of the wrong type stops `imnot` with an error. `[server]` keys use the names in the table above (`IMNOT_BIND_HOST`, `IMNOT_DB_PATH`…), not `IMNOT_SERVER_*`. The variables Kubernetes adds for a Service named `imnot-ui`, `imnot-logging`… (`IMNOT_UI_PORT`, `IMNOT_UI_SERVICE_HOST`…) are ignored.
+An unknown `IMNOT_LOGGING_*` / `IMNOT_PAGINATION_*` / `IMNOT_UI_*` / `IMNOT_METRICS_*` / `IMNOT_LIMITS_*` name or a value of the wrong type stops `imnot` with an error. `[server]` keys use the names in the table above (`IMNOT_BIND_HOST`, `IMNOT_DB_PATH`…), not `IMNOT_SERVER_*`. The variables Kubernetes adds for a Service named `imnot-ui`, `imnot-logging`… (`IMNOT_UI_PORT`, `IMNOT_UI_SERVICE_HOST`…) are ignored.
 
 ---
 
@@ -93,6 +94,9 @@ An unknown `IMNOT_LOGGING_*` / `IMNOT_PAGINATION_*` / `IMNOT_UI_*` / `IMNOT_METR
 
 # [metrics]
 # enabled = false                         # Prometheus metrics at GET /imnot/metrics (no auth)
+
+# [limits]
+# max_request_bytes = 16777216            # a larger request body gets 413 (16 MiB)
 ```
 
 `IMNOT_ADMIN_KEY` is environment-variable only — never written to `imnot.toml`.
@@ -119,6 +123,19 @@ Warnings are also printed to the console. With `--stateless` no log file is writ
 - Every line has `time` (UTC), `level`, `logger` and `message`; `imnot.http` lines add `method`, `path`, `status`, `duration_ms`, `request_id` and, when present, `partner`, `datapoint` and `session`; errors add `exception`.
 - uvicorn's own lines (`uvicorn.error`, `uvicorn.access`) are JSON too.
 - `imnot start` skips its human-readable startup summary so stdout stays JSON only; the same facts are logged (`Starting imnot host=…`, partners loaded, warnings).
+
+---
+
+## Limits
+
+A shared instance takes traffic from clients that hold no key, so what they can make imnot keep is bounded:
+
+- **Request size:** a body larger than `[limits] max_request_bytes` (16 MiB by default, `IMNOT_LIMITS_MAX_REQUEST_BYTES`) gets `413` on every route, admin uploads included. Raise it if your payloads are larger.
+- **Request journal:** the newest 1000 entries, and the first 64 KB of each body.
+- **Polling ids, callback requests and pagination cursors:** the newest 10,000 of each. An older one answers like an id that never existed (`404`, or an invalid cursor).
+- **`fail.first_n` and polling `pending` counters:** 10,000 each (per session and per request id). A counter pushed out starts again from zero.
+
+Sessions and payloads are yours and are never pruned.
 
 ---
 

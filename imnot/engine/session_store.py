@@ -95,6 +95,10 @@ CREATE TABLE IF NOT EXISTS request_log (
 """
 
 JOURNAL_MAX_ENTRIES = 1000
+# Rows kept in async_requests, push_requests and paginated_cursors. Any consumer can create them without
+# a key, so they are capped like the journal. An id or cursor older than the newest MAX_TRACKED_ROWS of
+# its table answers like one that never existed (404 / invalid cursor).
+MAX_TRACKED_ROWS = 10_000
 
 
 # ---------------------------------------------------------------------------
@@ -262,6 +266,7 @@ class SessionStore:
                 """,
                 (async_uuid, partner, datapoint, session_id, now),
             )
+            _drop_oldest_rows(cur, "async_requests")
         logger.debug("Registered async request %s for %s/%s", async_uuid, partner, datapoint)
         return async_uuid
 
@@ -295,6 +300,7 @@ class SessionStore:
                 """,
                 (push_uuid, partner, datapoint, session_id, callback_url, callback_method, now),
             )
+            _drop_oldest_rows(cur, "push_requests")
         logger.debug(
             "Stored push request %s for %s/%s → %s",
             push_uuid,
@@ -500,6 +506,7 @@ class SessionStore:
                 """,
                 (cursor_id, partner, datapoint, session_id, offset, now, expires_at),
             )
+            _drop_oldest_rows(cur, "paginated_cursors")  # expire_cursors drops the expired; ttl 0 never expires
         return cursor_id
 
     def resolve_cursor(self, cursor_id: str, partner: str | None = None, datapoint: str | None = None) -> int | None:
@@ -538,6 +545,16 @@ class SessionStore:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _drop_oldest_rows(cur: sqlite3.Cursor, table: str) -> None:
+    """After an INSERT on *cur*: keep the newest ``MAX_TRACKED_ROWS`` rows of *table*.
+
+    Uses SQLite's implicit ``rowid`` (a new row gets a higher one than every row in the table), so
+    there is no schema change.
+    """
+    assert table in ("async_requests", "push_requests", "paginated_cursors")  # nosec B101
+    cur.execute(f"DELETE FROM {table} WHERE rowid <= ?", ((cur.lastrowid or 0) - MAX_TRACKED_ROWS,))  # nosec B608
 
 
 def _now() -> str:
