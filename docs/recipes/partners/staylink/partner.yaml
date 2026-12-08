@@ -1,0 +1,32 @@
+# Recipe: an export you submit, poll until it is done, and then download.
+partner: staylink
+description: Reports API with asynchronous exports (fictional)
+
+datapoints:
+  - name: export
+    pattern: polling
+    endpoints:
+      - step: 1                              # submit: 202 {"export_id": "<new id>"}
+        method: POST
+        path: /staylink/v1/exports
+        response:
+          status: 202
+          generates_id: true
+          id_body_field: export_id
+      - step: 2                              # status: RUNNING twice for each export, then DONE
+        method: GET
+        path: /staylink/v1/exports/{id}/status
+        response:
+          status: 200
+          body: {state: DONE}
+          pending:
+            times: 2
+            status: 200
+            body: {state: RUNNING}
+            headers: {Retry-After: 0}
+      - step: 3                              # download: the payload you uploaded
+        method: GET
+        path: /staylink/v1/exports/{id}/rows
+        response:
+          status: 200
+          returns_payload: true

@@ -1,0 +1,21 @@
+# Recipe: a payment provider that confirms a charge with a signed webhook, and retries it.
+partner: bookingco
+description: Payments API that calls your webhook back (fictional)
+
+datapoints:
+  - name: payment
+    pattern: callback
+    endpoints:
+      - method: POST
+        path: /bookingco/v1/payments
+        response:
+          status: 202                        # answers {"request_id": "..."} right away
+          callback_url_field: webhook_url    # where to deliver: a field of the request body
+          callback_headers:
+            X-BookingCo-Event: payment.succeeded
+          callback_signature:                # HMAC of the exact body sent, as "sha256=<hex>"
+            secret: whsec_recipe_secret
+            header: X-BookingCo-Signature
+          callback_retries:                  # a non-2xx answer or a network error is retried
+            attempts: 3
+            backoff_seconds: 0

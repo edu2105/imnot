@@ -104,6 +104,8 @@ More in [pytest fixtures and Python client](https://github.com/edu2105/imnot/blo
 - **The API can misbehave on purpose.** Slow answers, a `503` on the first calls and then a recovery, rate limits, validation errors shaped like the real ones.
 - **You can assert on what your code sent.** Every request to the mock is recorded, with its body and headers (secrets redacted).
 
+Each of these as a YAML file with a passing test: [recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md).
+
 ## Where it doesn't fit
 
 - **You want a mock generated from an OpenAPI spec.** There is no import; you write the YAML or fill in the Builder.
@@ -125,6 +127,7 @@ With no `IMNOT_ADMIN_KEY` set (the default), the UI and the whole admin API are 
 | Topic | Doc |
 |-------|-----|
 | Your first mock in 5 minutes | [docs/first-mock.md](https://github.com/edu2105/imnot/blob/main/docs/first-mock.md) |
+| Recipes: signed webhook, async export, OAuth + cursor pagination, failures | [docs/recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) |
 | The six patterns (`oauth`, `static`, `fetch`, `polling`, `callback`, `paginated`) | [docs/patterns.md](https://github.com/edu2105/imnot/blob/main/docs/patterns.md) |
 | pytest fixtures & Python client | [docs/pytest.md](https://github.com/edu2105/imnot/blob/main/docs/pytest.md) |
 | Running in CI (GitHub Actions, testcontainers) | [docs/ci.md](https://github.com/edu2105/imnot/blob/main/docs/ci.md) |

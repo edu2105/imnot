@@ -25,10 +25,10 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Lint
-        run: ruff check imnot/ tests/
+        run: ruff check imnot/ tests/ docs/recipes/
 
       - name: Format check
-        run: ruff format --check imnot/ tests/
+        run: ruff format --check imnot/ tests/ docs/recipes/
 
       - name: Security scan
         run: |

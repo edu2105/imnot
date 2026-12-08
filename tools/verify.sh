@@ -9,7 +9,7 @@ export PATH="$PWD/.venv/bin:$PATH"   # E2E calls `imnot`; use the venv one, not 
 status=0
 
 echo "== Lint"
-ruff check imnot/ tests/ && ruff format --check imnot/ tests/ || status=1
+ruff check imnot/ tests/ docs/recipes/ && ruff format --check imnot/ tests/ docs/recipes/ || status=1
 
 echo "== Security (bandit)"
 out=$(bandit -r imnot/ -q -f screen 2>&1) || { status=1; echo "$out"; }
