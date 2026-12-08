@@ -546,6 +546,8 @@ See [partners/README.md](../partners/README.md#rate-limiting) for the full field
 
 Any `fetch`, `polling`, or `paginated` endpoint supports per-test session isolation via `X-Imnot-Session`.
 
+In `polling`, send the header on the submit: the id it returns remembers that session, and the later status and fetch steps use it with or without the header.
+
 ```bash
 # Upload a session-scoped payload — returns a session_id
 SESSION=$(curl -s -X POST http://localhost:8000/imnot/admin/bookingco/charges/payload/session \

@@ -15,7 +15,7 @@ For every `fetch`, `polling`, `callback`, or `paginated` datapoint, imnot auto-g
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/imnot/admin/{partner}/{datapoint}/payload` | Upload global payload |
+| `POST` | `/imnot/admin/{partner}/{datapoint}/payload` | Upload global payload. With an `X-Imnot-Session` header it answers `400` and stores nothing: session payloads go to `/payload/session` |
 | `GET`  | `/imnot/admin/{partner}/{datapoint}/payload` | Inspect current global payload |
 | `POST` | `/imnot/admin/{partner}/{datapoint}/payload/session` | Upload session payload → returns `session_id`. Send an existing id in `X-Imnot-Session` (or `?session=<id>`) to add this datapoint to that session — one id can cover every datapoint a test touches. The id can be your own (1–128 of `A-Z a-z 0-9 . _ : -`), e.g. the test name |
 | `GET`  | `/imnot/admin/{partner}/{datapoint}/payload/session/{session_id}` | Inspect a session payload |

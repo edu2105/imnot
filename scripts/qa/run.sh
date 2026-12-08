@@ -249,7 +249,7 @@ SESSION_BODY=$(curl -s -H "X-Imnot-Session: $SESSION_ID" "$BASE/staylink/reserva
 assert_contains "GET with session header — returns session payload" "QA002" "$SESSION_BODY"
 
 NO_SESSION_BODY=$(curl -s "$BASE/staylink/reservations/$SESSION_UUID")
-assert_contains "GET without session header — falls back to global payload" "QA001" "$NO_SESSION_BODY"
+assert_contains "GET without session header — the id keeps the session of its submit" "QA002" "$NO_SESSION_BODY"
 
 echo ""
 echo "  ── bookingco: static ──"

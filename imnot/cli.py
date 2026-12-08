@@ -13,6 +13,7 @@ Responsibilities:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -97,6 +98,16 @@ def _resolve_config(db_path: Path | None = None) -> Path | None:
         if parent == current:
             return None
         current = parent
+
+
+def _is_loopback_host(host: str) -> bool:
+    """True when *host* is only reachable from this machine (``127.0.0.1``, ``::1``, ``localhost``)."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False  # another name: assume the network can reach it
 
 
 def _load_config(path: Path | None):
@@ -351,14 +362,14 @@ def start(
     # No pid file in stateless mode: nothing is written, and `imnot stop` is not how a container stops.
     pid_path = None if stateless else db_path.with_suffix(".pid")
 
-    if effective_host == "0.0.0.0" and not effective_admin_key:  # nosec B104
+    if not effective_admin_key and not _is_loopback_host(effective_host):
         _warn = (
-            "WARNING: imnot is binding to 0.0.0.0 (all interfaces) with no IMNOT_ADMIN_KEY set. "
+            f"WARNING: imnot is binding to {effective_host} (not only this machine) with no IMNOT_ADMIN_KEY set. "
             "Admin endpoints are unauthenticated and reachable from the network. "
             "Set IMNOT_ADMIN_KEY or bind to 127.0.0.1 for non-local deployments."
         )
         say(_warn, err=True)
-        cli_log.warning("Binding to 0.0.0.0 with no IMNOT_ADMIN_KEY — admin endpoints are unauthenticated")
+        cli_log.warning("Binding to %s with no IMNOT_ADMIN_KEY — admin endpoints are unauthenticated", effective_host)
     if effective_admin_key and len(effective_admin_key) < _ADMIN_KEY_MIN_LENGTH:
         say(
             f"WARNING: the admin key is shorter than {_ADMIN_KEY_MIN_LENGTH} characters and can be guessed. "

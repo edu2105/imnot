@@ -423,6 +423,17 @@ def _register_admin_routes(
         return JSONResponse(status_code=422, content={"detail": problem[0].upper() + problem[1:]})
 
     async def upload_global(request: Request) -> JSONResponse:
+        if request.headers.get("X-Imnot-Session"):  # an empty header counts as absent, as in upload_session
+            # Easy mistake, and on a shared instance it replaced everybody's payload without a word.
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "detail": "X-Imnot-Session was sent to the global payload endpoint, which would replace "
+                    "the payload of every client. Nothing was stored.",
+                    "hint": f"For a session payload, POST to {session_path} (with the same header to reuse "
+                    "that session). For the global payload, drop the header.",
+                },
+            )
         try:
             payload: dict[str, Any] = await request.json()
         except Exception:
@@ -484,7 +495,8 @@ def _register_admin_routes(
         async def retrigger(request: Request, background_tasks: BackgroundTasks) -> JSONResponse:
             request_id: str = request.path_params["request_id"]
             row = store.get_push_request(request_id)
-            if row is None:
+            # A request submitted to another datapoint is unknown here: its callback belongs to that one.
+            if row is None or row["partner"] != partner_name or row["datapoint"] != dp_name:
                 return JSONResponse(
                     status_code=404,
                     content={"detail": f"Unknown request_id: {request_id}"},
@@ -732,7 +744,8 @@ def _register_infra_routes(
             callback_url_header: str | None = None
             if dp.pattern == "callback" and dp.endpoints:
                 resp = dp.endpoints[0].response
-                callback_delay = int(resp.get("callback_delay_seconds", 0))
+                # float first, like the handler: "0.5" in quotes is a valid delay, and int("0.5") raises.
+                callback_delay = int(float(resp.get("callback_delay_seconds", 0)))
                 callback_url_field = resp.get("callback_url_field")
                 callback_url_header = resp.get("callback_url_header")
             return {

@@ -81,6 +81,8 @@ class CallbackPolicy:
 
     async def problem(self, url: str) -> str | None:
         """Why *url* may not be called, or None when it may."""
+        if not isinstance(url, str):
+            return "is not a valid URL"
         try:
             parts = urlsplit(url)
             host = (parts.hostname or "").lower()

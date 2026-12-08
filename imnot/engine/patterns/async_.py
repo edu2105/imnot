@@ -136,6 +136,17 @@ def _unknown_id_response(async_uuid: str | None) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": f"Unknown request ID: {async_uuid}"})
 
 
+def _own_request(store: SessionStore, async_uuid: str | None, partner: str, datapoint: str) -> Any:
+    """The stored row of *async_uuid* if a submit of this very datapoint created it, else None.
+
+    An id issued by another partner or datapoint is as unknown here as one that never existed.
+    """
+    row = store.get_async_request(async_uuid) if async_uuid else None
+    if row is None or row["partner"] != partner or row["datapoint"] != datapoint:
+        return None
+    return row
+
+
 # ---------------------------------------------------------------------------
 # Static handler
 # ---------------------------------------------------------------------------
@@ -168,7 +179,7 @@ def _make_static_handler(
         if has_id:
             # A status step for an id that was never submitted must not report it as done.
             async_uuid: str = request.path_params["id"]
-            if store.get_async_request(async_uuid) is None:
+            if _own_request(store, async_uuid, partner, datapoint.name) is None:
                 return _unknown_id_response(async_uuid)
             pending = pending_check(async_uuid)
             if pending is not None:
@@ -211,14 +222,16 @@ def _make_fetch_handler(
                 return validation_error_response(validate_rules, errors)
 
         async_uuid: str | None = request.path_params.get("id")
-        row = store.get_async_request(async_uuid)
+        row = _own_request(store, async_uuid, partner, dp_name)
         if row is None:
             return _unknown_id_response(async_uuid)
         pending = pending_check(async_uuid)
         if pending is not None:
             return pending
 
-        session_id: str | None = request.headers.get("X-Imnot-Session")
+        # The session of the submit, not this request's header: the id belongs to that session, and a
+        # poller that drops the header must not silently get the global payload.
+        session_id: str | None = row["session_id"]
         payload: dict[str, Any] | None = store.resolve_payload(
             partner=partner,
             datapoint=dp_name,

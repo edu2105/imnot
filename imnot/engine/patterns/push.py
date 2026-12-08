@@ -79,12 +79,17 @@ def make_push_handler(
 
     async def handler(request: Request, background_tasks: BackgroundTasks) -> Response:
         # Parse body unconditionally for push (always has a body when callback_url_field is set)
-        parsed_body: dict[str, Any] | None = None
+        parsed_body: Any = None
         if callback_url_field:
             try:
                 parsed_body = await request.json()
             except Exception:
                 return JSONResponse(status_code=400, content={"detail": "Invalid JSON body"})
+            if not isinstance(parsed_body, dict):
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": f"Request body must be a JSON object with the field '{callback_url_field}'"},
+                )
 
         # Validate before extracting callback URL
         if validate_rules is not None:
@@ -99,12 +104,16 @@ def make_push_handler(
 
         # Extract callback URL from body or header
         if callback_url_field:
-            body: dict[str, Any] = parsed_body or {}
-            callback_url: str | None = body.get(callback_url_field)
+            callback_url: Any = parsed_body.get(callback_url_field)
             if not callback_url:
                 return JSONResponse(
                     status_code=400,
                     content={"detail": f"Missing required field '{callback_url_field}' in request body"},
+                )
+            if not isinstance(callback_url, str):
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": f"Field '{callback_url_field}' must be a string with the callback URL"},
                 )
         else:
             callback_url = request.headers.get(callback_url_header)  # type: ignore[arg-type]

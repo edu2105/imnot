@@ -425,10 +425,11 @@ The same `{id}` token appears in the submit step's `id_header_value` and in subs
 ```
 
 **Session behaviour on fetch step:**
-- If the request includes `X-Imnot-Session: {session_id}` → returns the session payload
-- If no header → returns the global payload
+- The id remembers the session of its submit: submitted with `X-Imnot-Session: {session_id}` → returns
+  that session's payload; submitted without the header → returns the global payload. The header of
+  the fetch request itself is not used
 - If the matching payload is not found → returns `404`
-- If the path `{id}` was not registered by a prior submit → returns `404`
+- If the path `{id}` was not registered by a prior submit of this same datapoint → returns `404`
 
 ---
 
