@@ -65,7 +65,7 @@ All `fetch`, `polling`, and `paginated` endpoints support `X-Imnot-Session` for 
 
 ## Admin UI
 
-imnot ships an embedded Admin UI at `GET /imnot/admin/ui`. No setup required — it's enabled by default and auth-gated by the same Bearer token as the rest of the admin API.
+imnot ships an embedded Admin UI at `GET /imnot/admin/ui`. No setup required — it's enabled by default. With no `IMNOT_ADMIN_KEY` set (the default), the UI and the whole admin API are open to anyone who can reach the port; set a key before exposing imnot beyond your machine, and the UI will ask for it.
 
 From the browser you can:
 
