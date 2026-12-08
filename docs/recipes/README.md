@@ -30,7 +30,7 @@ In each test, one function stands in for your code (`download_export`, `fetch_al
 pytest docs/recipes
 ```
 
-They read their partners from `docs/recipes/partners` (`imnot_partners_dir` in `pyproject.toml`).
+This folder is laid out like a project that uses imnot: a `pytest.ini`, `partners/` next to it, and the tests.
 
 ## Good to know
 

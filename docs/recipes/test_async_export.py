@@ -6,6 +6,7 @@ Mock: partners/staylink/partner.yaml. `download_export` stands in for your code.
 import time
 
 import httpx
+import pytest
 
 
 def download_export(api: httpx.Client, month: str, max_polls: int = 10) -> list[dict]:
@@ -36,9 +37,5 @@ def test_a_client_that_gives_up_too_early_fails(imnot_session):
     imnot_session.set_payload("staylink", "export", {"rows": []})
 
     with httpx.Client(base_url=imnot_session.url, headers=imnot_session.headers) as api:
-        try:
+        with pytest.raises(TimeoutError):  # the export is RUNNING twice: two polls are not enough
             download_export(api, "2026-11", max_polls=2)
-        except TimeoutError:
-            pass
-        else:
-            raise AssertionError("two polls should not be enough: the export is RUNNING twice")

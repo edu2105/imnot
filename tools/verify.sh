@@ -18,6 +18,10 @@ echo "== Tests"
 pytest -q --cov=imnot --cov-report=term-missing:skip-covered 2>&1 | tail -n 25
 [[ ${PIPESTATUS[0]} -eq 0 ]] || status=1
 
+echo "== Recipes (docs/recipes)"
+pytest -q docs/recipes 2>&1 | tail -n 3
+[[ ${PIPESTATUS[0]} -eq 0 ]] || status=1
+
 if [[ "${1:-}" != "--quick" ]]; then
 	echo "== E2E"
 	# Capture the exit code before filtering: an "|| true" after grep would overwrite PIPESTATUS.
