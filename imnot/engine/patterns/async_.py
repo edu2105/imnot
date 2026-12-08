@@ -24,6 +24,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
 from imnot.engine.errors import validation_error_response
+from imnot.engine.limits import count_call
 from imnot.engine.patterns import no_payload_response
 from imnot.engine.session_store import SessionStore
 from imnot.engine.templating import render_response
@@ -111,6 +112,7 @@ def _make_pending_check(endpoint: EndpointDef) -> Callable[[str], Response | Non
     """Return ``check(request_id)``: the pending response for the first ``times`` calls per id, else None.
 
     Counts live in memory per handler and per request id, so every new submit starts from zero.
+    Only the newest ``limits.MAX_COUNTERS`` ids are remembered.
     """
     pending: dict[str, Any] | None = endpoint.response.get("pending")
     counts: dict[str, int] = {}
@@ -118,10 +120,9 @@ def _make_pending_check(endpoint: EndpointDef) -> Callable[[str], Response | Non
     def check(request_id: str) -> Response | None:
         if not pending:
             return None
-        seen = counts.get(request_id, 0)
-        if seen >= pending["times"]:
+        if counts.get(request_id, 0) >= pending["times"]:
             return None
-        counts[request_id] = seen + 1
+        count_call(counts, request_id)
         status = pending.get("status", 202)
         headers = {str(k): str(v) for k, v in (pending.get("headers") or {}).items()}
         if "body" in pending:

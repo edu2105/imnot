@@ -6,7 +6,8 @@ six patterns get it the same way. Order on each request: delay, then the simulat
 the normal handler (which runs ``rate_limit:`` and ``validate:`` itself).
 
 ``fail.first_n`` counts calls per ``(method, path, session)`` in memory (``app.state.fault_counters``);
-``DELETE /imnot/admin/faults`` or a restart resets it. Like ``validate:`` and ``rate_limit:``, the
+``DELETE /imnot/admin/faults`` or a restart resets it.
+At most ``limits.MAX_COUNTERS`` keys are kept. Like ``validate:`` and ``rate_limit:``, the
 config is captured when the route is registered: editing it needs a restart.
 """
 
@@ -18,6 +19,7 @@ from typing import Any, Callable
 
 from fastapi.responses import JSONResponse
 
+from imnot.engine.limits import count_call
 from imnot.loader.yaml_loader import EndpointDef
 
 DEFAULT_FAIL_BODY = {"detail": "Simulated failure (imnot fail: block)"}
@@ -38,8 +40,7 @@ def with_faults(handler: Callable, endpoint: EndpointDef, counters: dict[tuple, 
             request = kwargs["request"]
             first_n = fail.get("first_n")
             key = (endpoint.method, endpoint.path, request.headers.get("X-Imnot-Session"))
-            calls = counters.get(key, 0)
-            counters[key] = calls + 1
+            calls = count_call(counters, key)  # bounded: any X-Imnot-Session value makes a new key
             if first_n is None or calls < first_n:
                 headers = {str(k): str(v) for k, v in (fail.get("headers") or {}).items()}
                 body = fail["body"] if "body" in fail else DEFAULT_FAIL_BODY

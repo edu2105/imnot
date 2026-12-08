@@ -27,6 +27,7 @@ from starlette.requests import Request
 from imnot.config import UIConfig, load_config
 from imnot.engine.egress import CallbackPolicy
 from imnot.engine.journal import JournalMiddleware
+from imnot.engine.limits import DEFAULT_MAX_REQUEST_BYTES, RequestSizeLimitMiddleware
 from imnot.engine.metrics import METRICS_PATH, register_metrics
 from imnot.engine.router import _IMNOT_VERSION, register_routes, seed_payloads
 from imnot.engine.session_store import SessionStore
@@ -93,6 +94,7 @@ def create_app(
     instance_name: str | None = None,
     callback_allowed_hosts: str | None = None,
     metrics_enabled: bool = False,
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES,
 ) -> FastAPI:
     """Build and return a fully configured FastAPI application.
 
@@ -112,6 +114,8 @@ def create_app(
     raises ValueError on a bad entry). Link-local and metadata addresses are refused either way.
 
     *metrics_enabled* serves Prometheus metrics at ``GET /imnot/metrics`` (``imnot.engine.metrics``).
+
+    A request body larger than *max_request_bytes* gets ``413`` on every route (``imnot.engine.limits``).
     """
     callback_policy = CallbackPolicy.parse(callback_allowed_hosts)
     store = SessionStore(db_path=db_path)
@@ -142,6 +146,8 @@ def create_app(
     app.state.stateless = stateless
     app.state.instance_name = instance_name
     app.state.callback_policy = callback_policy
+    # Added first = innermost: the HTTP log, the journal and the metrics all see its 413.
+    app.add_middleware(RequestSizeLimitMiddleware, max_bytes=max_request_bytes)
     app.add_middleware(LoggingMiddleware)
     app.add_middleware(JournalMiddleware)
     if metrics_enabled:
@@ -174,7 +180,7 @@ def create_app_from_env() -> FastAPI:
 
     - ``IMNOT_CONFIG_PATH``   (default: ``imnot.toml`` in the CWD)
 
-    ``default_limit`` and the UI config are read from ``imnot.toml`` via ``load_config()``.
+    ``default_limit``, the request size limit and the UI config are read from ``imnot.toml`` via ``load_config()``.
     """
     partners_dir_env = os.environ.get("IMNOT_PARTNERS_DIR", str(DEFAULT_PARTNERS_DIR))
     partners_dir = Path(partners_dir_env) if partners_dir_env else None
@@ -196,6 +202,7 @@ def create_app_from_env() -> FastAPI:
         instance_name=os.environ.get("IMNOT_INSTANCE_NAME") or None,
         callback_allowed_hosts=os.environ.get("IMNOT_CALLBACK_ALLOWED_HOSTS") or None,
         metrics_enabled=config.metrics.enabled,
+        max_request_bytes=config.limits.max_request_bytes,
         default_limit=default_limit,
         ui_config=config.ui,
     )

@@ -1,9 +1,11 @@
 """
 Request journal: records what consumers send to the mock routes.
 
-A pure ASGI middleware (not BaseHTTPMiddleware): it reads the request body once, replays it to the
-app unchanged, and sees the final response status. Entries are stored by
-``SessionStore.log_request`` and served by ``GET /imnot/admin/requests``.
+A pure ASGI middleware (not BaseHTTPMiddleware): it reads the first ``MAX_BODY_BYTES`` of the request
+body, replays them to the app and lets the app read the rest itself, so a large body is never held
+here. The entry is written when the response ends, before its last chunk goes out: a test that asks
+for the journal right after a response always finds it, also while a callback is still being delivered.
+Entries are stored by ``SessionStore.log_request`` and served by ``GET /imnot/admin/requests``.
 
 Not recorded: imnot's own routes (``/imnot/*``), ``/healthz`` and FastAPI's docs.
 Requests that match no mock route are recorded with ``partner = None``: that is usually the
@@ -86,38 +88,53 @@ class JournalMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Read the whole request body up front (handlers that ignore it, and unmatched routes, never
-        # call receive), then replay it to the app unchanged.
+        # Read the start of the body up front (handlers that ignore it, and unmatched routes, never
+        # call receive), replay it to the app unchanged, and let the app read whatever is left.
         chunks: list[bytes] = []
-        while True:
+        size = 0
+        more_body = True
+        while more_body and size <= MAX_BODY_BYTES:
             message = await receive()
             if message["type"] != "http.request":
+                more_body = False
                 break
-            chunks.append(message.get("body", b""))
-            if not message.get("more_body", False):
-                break
-        full_body = b"".join(chunks)
+            chunk = message.get("body", b"")
+            chunks.append(chunk)
+            size += len(chunk)
+            more_body = message.get("more_body", False)
+        head = b"".join(chunks)
+        chunks.clear()
         replayed = False
 
         async def replay_receive() -> Message:
             nonlocal replayed
             if not replayed:
                 replayed = True
-                return {"type": "http.request", "body": full_body, "more_body": False}
+                return {"type": "http.request", "body": head, "more_body": more_body}
             return await receive()
 
         status: dict[str, int] = {}
+        recorded = False
+
+        def record() -> None:
+            nonlocal recorded
+            if not recorded:
+                recorded = True
+                self._record(scope, head[:MAX_BODY_BYTES], size > MAX_BODY_BYTES, status.get("code"))
 
         async def send_and_watch(message: Message) -> None:
             if message["type"] == "http.response.start":
                 status["code"] = message["status"]
+            # Before the last chunk leaves, not when the app returns: background tasks (a callback
+            # delivery and its retries) run inside the same ASGI call, after the response.
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                record()
             await send(message)
 
         try:
             await self.app(scope, replay_receive, send_and_watch)
         finally:
-            truncated = len(full_body) > MAX_BODY_BYTES
-            self._record(scope, full_body[:MAX_BODY_BYTES], truncated, status.get("code"))
+            record()  # no-op if already recorded; here when the app never finished a response
 
     @staticmethod
     def _record(scope: Scope, body: bytes, truncated: bool, status: int | None) -> None:

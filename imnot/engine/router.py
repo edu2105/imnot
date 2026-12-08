@@ -183,12 +183,15 @@ def _register_admin_auth_middleware(app: FastAPI, admin_key: str) -> None:
     from starlette.middleware.base import BaseHTTPMiddleware
 
     failures = {"next_slot": 0.0}  # monotonic time when the next failed attempt may be answered
+    expected = f"Bearer {admin_key}".encode("utf-8")
 
     class AdminAuthMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):  # type: ignore[override]
             if request.url.path.startswith("/imnot/admin/") and request.url.path != "/imnot/admin/ui":
                 auth = request.headers.get("Authorization", "")
-                if not hmac.compare_digest(auth, f"Bearer {admin_key}"):
+                # Bytes, not str: compare_digest raises on a non-ASCII str (a 500 that skipped the throttle).
+                # Starlette decodes headers as latin-1, so this gets back the bytes the client sent.
+                if not hmac.compare_digest(auth.encode("latin-1", "replace"), expected):
                     _http_logger.warning(
                         "Admin auth failure: %s %s from %s",
                         request.method,
