@@ -46,7 +46,7 @@ jobs:
           docker run -d --name imnot -p 127.0.0.1:8000:8000 \
             -v "$PWD/partners:/app/partners:ro" \
             -e IMNOT_STATELESS=1 -e IMNOT_STRICT=1 \
-            ghcr.io/edu2105/imnot:1.9.0
+            ghcr.io/edu2105/imnot:<version>
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/healthz
 
       - name: Run the tests
@@ -59,7 +59,7 @@ jobs:
         run: docker logs imnot
 ```
 
-- Pin the image version (`:1.9.0`), not `:latest`, so a new release does not change your CI.
+- Pin the image version (the one on [PyPI](https://pypi.org/project/imnot/), e.g. `:1.10.0`), not `:latest`, so a new release does not change your CI.
 - If `partners/` has a problem, the container exits, the `curl` step fails and `docker logs imnot`
   shows the validator's message.
 - The port is published on `127.0.0.1` only. There is no admin key here; do not publish the port
@@ -93,7 +93,7 @@ PARTNERS = Path(__file__).parent / "partners"
 @pytest.fixture(scope="session")
 def imnot():
     container = (
-        DockerContainer("ghcr.io/edu2105/imnot:1.9.0")
+        DockerContainer("ghcr.io/edu2105/imnot:<version>")
         .with_env("IMNOT_STATELESS", "1")
         .with_env("IMNOT_STRICT", "1")
         .with_volume_mapping(str(PARTNERS), "/app/partners", "ro")
@@ -102,19 +102,22 @@ def imnot():
     with container:
         url = f"http://{container.get_container_host_ip()}:{container.get_exposed_port(8000)}"
         with ImnotClient(url) as client:
-            wait_until_ready(client)
+            wait_until_ready(client, container)
             yield client
 
 
-def wait_until_ready(client, attempts=100):
+def wait_until_ready(client, container, attempts=100):
     for _ in range(attempts):
         try:
             return client.health()
         except ImnotError:
             time.sleep(0.1)
-    raise RuntimeError(f"imnot did not answer at {client.url}")
+    stdout, stderr = container.get_logs()    # a broken partner.yaml shows up here (--strict)
+    raise RuntimeError(f"imnot did not answer at {client.url}\n{stdout.decode()}{stderr.decode()}")
 ```
 
 One limit: the host port is only known after the container starts, so the absolute `next` /
 `previous` links of `page_number_url` pagination point at the default `http://localhost:8000`. If you
 use that style, publish a fixed port and set `IMNOT_BASE_URL` to match, or use the pytest plugin.
+
+Use the same version for the image and for `pip install imnot` (the client is part of the package).

@@ -52,6 +52,9 @@ datapoints:
 imnot start
 ```
 
+(It creates `imnot.toml`, `imnot.db` and `logs/` next to `partners/`: add them to your `.gitignore`. Or run
+`imnot start --stateless`, which writes nothing.)
+
 In another terminal:
 
 ```bash
