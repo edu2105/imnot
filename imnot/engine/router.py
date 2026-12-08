@@ -49,6 +49,7 @@ from imnot.loader.yaml_loader import (
     DatapointDef,
     EndpointDef,
     PartnerDef,
+    is_reserved_path,
     load_partners,
     payload_shape_error,
 )
@@ -382,6 +383,8 @@ def _unregister_routes(app: FastAPI, route_keys: set[tuple[str, str]], admin_dps
             return False
         if path in admin_paths:
             return True
+        if is_reserved_path(path):
+            return False  # /healthz, /docs, /imnot/*…: never a partner's, whatever route_keys says
         canonical = path[:-1] if path.endswith("/") and path != "/" else path
         return any((m, path) in route_keys or (m, canonical) in route_keys for m in methods)
 
@@ -1043,7 +1046,8 @@ def _register_infra_routes(
         """Validate raw YAML body, write it to disk, and hot-load its routes.
 
         Query params:
-            force (bool, default false) — overwrite if partner already exists.
+            force (bool, default false) — overwrite if partner already exists. The partner is replaced
+                whole: its routes are unregistered and registered again, so every change applies.
             merge_from (partner name, optional) — first copy over the fields of that partner's current
                 partner.yaml that the Builder form never writes (validate:, fail:, headers, …).
             compare_to (partner name, optional) — before writing, compare against that partner's
@@ -1114,10 +1118,11 @@ def _register_infra_routes(
         except OSError as exc:
             return _partners_read_only_response(exc)
 
+        # Replace the partner whole, in both modes: its old routes go away and every endpoint registers
+        # again below, so the edit applies completely (validate:, fail:, delays, removed endpoints…)
+        # with no reload. Its pending counters start again (they live in the handlers).
+        _unregister_partner_routes(request.app, partner.partner)
         if stateless:
-            # Replace the partner whole: its old routes go away and every endpoint registers again
-            # below, so the edit applies completely (validate:, fail:, removed endpoints…) with no reload.
-            _unregister_partner_routes(request.app, partner.partner)
             request.app.state.memory_partners[partner.partner] = yaml_text
         added, conflicts = _hot_load_partner(request.app, partner)
 

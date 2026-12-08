@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,17 @@ _RESPONSE_KEYS: dict[str, set[str]] = {
 }
 _PENDING_KEYS = {"times", "status", "body", "headers"}
 _HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+
+# imnot's own routes. A partner cannot declare a path here: its route would never answer (the
+# built-in one is registered first) and removing the partner used to take the built-in route with it.
+# The request journal and the metrics skip the same set (``engine/journal.py``).
+RESERVED_PREFIXES = ("/imnot/", "/docs/")
+RESERVED_EXACT = {"/imnot", "/healthz", "/docs", "/redoc", "/openapi.json"}
+
+
+def is_reserved_path(path: str) -> bool:
+    """True for imnot's own routes: ``/healthz``, ``/imnot/*``, ``/docs``, ``/redoc`` and ``/openapi.json``."""
+    return path in RESERVED_EXACT or path.startswith(RESERVED_PREFIXES)
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +212,9 @@ def _validate_status_and_headers(block: dict[str, Any], where: str, name: str) -
         raise ValueError(f"{where}: '{name}.headers' must be a mapping")
 
 
-def _validate_validate_block(validate: dict[str, Any], path_hint: str) -> None:
+def _validate_validate_block(validate: Any, path_hint: str) -> None:
+    if not isinstance(validate, dict):
+        raise ValueError(f"Endpoint {path_hint}: 'validate' must be a mapping (got {validate!r})")
     if "error" in validate:
         _validate_error_spec(validate["error"], f"Endpoint {path_hint} validate")
         validate = {k: v for k, v in validate.items() if k != "error"}
@@ -236,7 +250,7 @@ def _validate_validate_block(validate: dict[str, Any], path_hint: str) -> None:
 
 
 def _validate_rate_limit_block(
-    rate_limit: dict[str, Any], path_hint: str, pattern: str, pagination: dict[str, Any] | None = None
+    rate_limit: Any, path_hint: str, pattern: str, pagination: dict[str, Any] | None = None
 ) -> None:
     allowed = pattern == "fetch" or (
         pattern == "paginated" and pagination is not None and pagination.get("style") == "page_number_url"
@@ -248,7 +262,9 @@ def _validate_rate_limit_block(
             f"using pagination.style 'page_number_url', in the current version"
         )
 
-    if isinstance(rate_limit, dict) and "error" in rate_limit:
+    if not isinstance(rate_limit, dict):
+        raise ValueError(f"Endpoint {path_hint}: 'rate_limit' must be a mapping (got {rate_limit!r})")
+    if "error" in rate_limit:
         _validate_error_spec(rate_limit["error"], f"Endpoint {path_hint} rate_limit")
         rate_limit = {k: v for k, v in rate_limit.items() if k != "error"}
     unknown_top = set(rate_limit.keys()) - _RATE_LIMIT_VALID_KEYS
@@ -294,6 +310,14 @@ _RETRY_KEYS = {"attempts", "backoff_seconds"}
 
 
 def _validate_callback_delivery(response: dict[str, Any], where: str) -> None:
+    # Same conversion as the handler (push.py), so everything that worked before still loads ("5" too).
+    delay = response.get("callback_delay_seconds", 0)
+    try:
+        delay_ok = math.isfinite(float(delay))
+    except (TypeError, ValueError):
+        delay_ok = False
+    if not delay_ok:
+        raise ValueError(f"{where}: 'callback_delay_seconds' must be a number of seconds (got {delay!r})")
     headers = response.get("callback_headers")
     if headers is not None and not isinstance(headers, dict):
         raise ValueError(f"{where}: 'callback_headers' must be a mapping of header name to value")
@@ -356,6 +380,11 @@ def _parse_endpoint(
     if not isinstance(path, str) or not path.startswith("/"):
         raise ValueError(f"Endpoint {method.upper()} {path}: 'path' must start with '/' (got {path!r})")
     where = f"Endpoint {method.upper()} {path}"
+    if is_reserved_path(path.rstrip("/") or "/"):
+        raise ValueError(
+            f"{where}: this path belongs to imnot itself. /healthz, /imnot/*, /docs, /redoc and "
+            "/openapi.json are reserved, use another path"
+        )
     _check_unknown_keys(raw, _ENDPOINT_KEYS, where, warns)
 
     response = raw.get("response") or {}
@@ -386,6 +415,10 @@ def _parse_endpoint(
         if not (response.get("id_header") and response.get("id_header_value")) and not response.get("id_body_field"):
             raise ValueError(f"{where}: 'generates_id: true' needs 'id_header' + 'id_header_value' or 'id_body_field'")
 
+    step = raw.get("step")
+    if pattern == "polling" and (step is None or isinstance(step, (dict, list))):
+        raise ValueError(f"{where}: a polling endpoint needs a 'step' number (got {step!r})")
+
     raw_validate = raw.get("validate")
     if raw_validate is not None:
         _validate_validate_block(raw_validate, f"{method.upper()} {path}")
@@ -406,7 +439,7 @@ def _parse_endpoint(
     return EndpointDef(
         method=method.upper(),
         path=path.rstrip("/") or "/",
-        step=raw.get("step"),  # optional; only polling endpoints carry this
+        step=step,  # only polling endpoints carry this
         response=response,
         validate=raw_validate,
         rate_limit=raw_rate_limit,
@@ -445,6 +478,10 @@ def _parse_datapoint(raw: dict[str, Any], partner: str, warns: list[str] | None 
             raise ValueError(
                 f"Datapoint '{name}' in partner '{partner}' with pattern 'paginated' requires a 'pagination:' block"
             )
+        if not isinstance(raw_pagination, dict):
+            raise ValueError(
+                f"Datapoint '{name}' in partner '{partner}': 'pagination' must be a mapping (got {raw_pagination!r})"
+            )
         unknown_keys = set(raw_pagination.keys()) - _PAGINATION_VALID_KEYS
         if unknown_keys:
             raise ValueError(
@@ -481,13 +518,32 @@ def _parse_datapoint(raw: dict[str, Any], partner: str, warns: list[str] | None 
                     f"Datapoint '{name}' in partner '{partner}': 'pagination.total_pages' must be a "
                     f"positive integer (got {total_pages!r})"
                 )
+        if "cursor_ttl_seconds" in raw_pagination:
+            ttl = raw_pagination["cursor_ttl_seconds"]
+            try:
+                int(ttl)  # same conversion as the handler (paginated.py): "3600" keeps working
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError(
+                    f"Datapoint '{name}' in partner '{partner}': 'pagination.cursor_ttl_seconds' must be a "
+                    f"number of seconds, 0 for cursors that never expire (got {ttl!r})"
+                ) from None
         pagination = raw_pagination
+
+    endpoints = [_parse_endpoint(e, pattern, pagination, warns) for e in raw_endpoints]
+    if pattern == "polling":
+        steps = [ep.step for ep in endpoints]
+        repeated = sorted({s for s in steps if steps.count(s) > 1}, key=str)
+        if repeated:
+            raise ValueError(
+                f"Datapoint '{name}' in partner '{partner}': step number(s) {repeated} are used by more than "
+                "one endpoint; every polling endpoint needs its own 'step'"
+            )
 
     return DatapointDef(
         name=name,
         description=raw.get("description", ""),
         pattern=pattern,
-        endpoints=[_parse_endpoint(e, pattern, pagination, warns) for e in raw_endpoints],
+        endpoints=endpoints,
         pagination=pagination,
     )
 
@@ -535,7 +591,14 @@ def parse_partner_yaml(text: str, source_path: Path = Path("<input>"), strict: b
         ValueError: if the parsed content fails schema validation.
     """
     raw = yaml.safe_load(text)
-    return _parse_partner(raw, source_path, strict=strict)
+    try:
+        return _parse_partner(raw, source_path, strict=strict)
+    except ValueError:
+        raise
+    except Exception as exc:
+        # A shape no check above expected (a list where a mapping goes…): still a validation error for
+        # the caller, never a crash of `imnot validate` or a 500 of POST /imnot/admin/partners.
+        raise ValueError(f"Partner YAML at {source_path} has an unexpected structure ({exc!r})") from exc
 
 
 def load_partners(partners_dir: Path) -> list[PartnerDef]:
@@ -556,8 +619,7 @@ def load_partners(partners_dir: Path) -> list[PartnerDef]:
     partners: list[PartnerDef] = []
     for yaml_path in yaml_files:
         try:
-            raw = yaml.safe_load(yaml_path.read_text())
-            partner = _parse_partner(raw, yaml_path)
+            partner = parse_partner_yaml(yaml_path.read_text(), yaml_path)
             for warning in partner.warnings:
                 logger.warning("%s: %s (ignored)", yaml_path, warning)
             partner.seed_payloads, problems = load_payload_files(partner, yaml_path.parent / "payloads")
@@ -570,7 +632,7 @@ def load_partners(partners_dir: Path) -> list[PartnerDef]:
                 len(partner.datapoints),
                 yaml_path,
             )
-        except (yaml.YAMLError, ValueError) as exc:
+        except Exception as exc:  # whatever is wrong with one partner, the others still load
             logger.error("Failed to load partner from %s: %s", yaml_path, exc)
 
     return partners
