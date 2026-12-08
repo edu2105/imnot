@@ -91,8 +91,8 @@ endpoints:
 | Field | Required | Notes |
 |-------|----------|-------|
 | `method` | Yes | Case-insensitive, stored as uppercase |
-| `path` | Yes | Leading `/` required. Use `{id}` for dynamic segments |
-| `step` | Polling only | Identifies the step number within the polling sequence |
+| `path` | Yes | Leading `/` required. Use `{id}` for dynamic segments. imnot's own paths are reserved: `/healthz`, `/imnot/*`, `/docs`, `/redoc`, `/openapi.json` |
+| `step` | Polling only | A whole number, different for every endpoint of the datapoint |
 | `response` | Yes | At minimum must contain `status` |
 | `validate` | No | Request validation rules — see [Request validation](#request-validation) section |
 | `delay_ms` | No | Add latency to every response of this endpoint — see [Failures and latency](#failures-and-latency) |

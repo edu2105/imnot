@@ -18,11 +18,11 @@ from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from imnot.loader.yaml_loader import is_reserved_path
+
 logger = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 64 * 1024
-_SKIP_PREFIXES = ("/imnot/", "/docs/")
-_SKIP_EXACT = {"/imnot", "/healthz", "/docs", "/redoc", "/openapi.json"}
 _SECRET_HEADERS = {"authorization", "proxy-authorization", "cookie", "x-api-key"}
 _SECRET_PATTERN = r"token|secret|password|api[-_]?key"  # nosec B105: field names to redact, not a password
 _SECRET_WORDS = re.compile(_SECRET_PATTERN, re.IGNORECASE)
@@ -59,7 +59,7 @@ def redact_body(body: str, content_type: str | None) -> str:
 
 def is_mock_path(path: str) -> bool:
     """True for requests to the mock routes (and unmatched paths), False for imnot's own routes and docs."""
-    return path not in _SKIP_EXACT and not path.startswith(_SKIP_PREFIXES)
+    return not is_reserved_path(path)
 
 
 def route_owner(scope: Scope) -> tuple[str | None, str | None]:
