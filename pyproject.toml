@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "imnot"
 version = "1.9.0"
-description = "A stateful API mock server for integration testing"
+description = "Mock third-party APIs with async flows (polling, signed webhooks, OAuth, pagination, failures) for integration tests. YAML-defined, per-test isolation, pytest plugin."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -21,10 +21,27 @@ dependencies = [
     "httpx>=0.27.0",      # outbound callbacks (push pattern) + TestClient in tests
 ]
 
+keywords = [
+    "mock", "mock-server", "api-mocking", "integration-testing", "testing", "pytest",
+    "webhooks", "polling", "oauth", "pagination", "fault-injection", "yaml",
+]
+
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Framework :: FastAPI",
     "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Internet :: WWW/HTTP",
     "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Testing :: Mocking",
 ]
 
 [project.urls]
