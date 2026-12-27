@@ -398,7 +398,11 @@ def start(
 
     # Only in JSON mode: log_config=None would switch uvicorn's own logs off rather than keep its defaults.
     uvicorn_config = uvicorn_log_config(config.logging.format)
-    uvicorn_options: dict = {} if uvicorn_config is None else {"log_config": uvicorn_config}
+    # h11, not httptools: httptools drops the body of a request that offers HTTP/2 ("Upgrade: h2c"), which is
+    # every POST of Java's own HttpClient. The limit is for the request line and headers.
+    uvicorn_options: dict = {"http": "h11", "h11_max_incomplete_event_size": 256 * 1024}
+    if uvicorn_config is not None:
+        uvicorn_options["log_config"] = uvicorn_config
 
     if pid_path is not None:
         pid_path.write_text(str(os.getpid()))

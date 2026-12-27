@@ -72,6 +72,10 @@ def _start(runner, *args, env=None):
     return result, mock_run
 
 
+def _address(mock_run) -> dict:
+    return {key: mock_run.call_args.kwargs[key] for key in ("host", "port")}
+
+
 # ---------------------------------------------------------------------------
 # --stateless
 # ---------------------------------------------------------------------------
@@ -294,7 +298,7 @@ def test_start_options_from_env_vars(runner, tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     result, mock_run = _start(runner, env=env)
     assert result.exit_code == 0, result.output
-    assert mock_run.call_args.kwargs == {"host": "0.0.0.0", "port": 9123}
+    assert _address(mock_run) == {"host": "0.0.0.0", "port": 9123}
     app = mock_run.call_args.args[0]
     assert app.state.base_url == "https://mock.example.test"
     assert [p.partner for p in app.state.partners] == ["staylink"]
@@ -305,7 +309,7 @@ def test_flags_win_over_env_vars_and_env_vars_over_toml(runner, project):
     (project / "imnot.toml").write_text('[server]\nport = 7001\nhost = "127.0.0.2"\nbase_url = "http://toml"\n')
     result, mock_run = _start(runner, "--stateless", "--port", "7003", env={"IMNOT_BIND_PORT": "7002"})
     assert result.exit_code == 0, result.output
-    assert mock_run.call_args.kwargs == {"host": "127.0.0.2", "port": 7003}
+    assert _address(mock_run) == {"host": "127.0.0.2", "port": 7003}
     assert mock_run.call_args.args[0].state.base_url == "http://toml"
 
     result, mock_run = _start(runner, "--stateless", env={"IMNOT_BIND_PORT": "7002", "IMNOT_BASE_URL": "http://env"})
@@ -321,7 +325,7 @@ def test_kubernetes_service_env_vars_are_not_read(runner, project):
     env = {"IMNOT_PORT": "tcp://10.0.0.7:8000", "IMNOT_SERVICE_HOST": "10.0.0.7", "IMNOT_SERVICE_PORT": "8000"}
     result, mock_run = _start(runner, "--stateless", env=env)
     assert result.exit_code == 0, result.output
-    assert mock_run.call_args.kwargs == {"host": "127.0.0.1", "port": 8000}
+    assert _address(mock_run) == {"host": "127.0.0.1", "port": 8000}
 
 
 def test_reload_factory_reads_base_url_from_env(tmp_path, monkeypatch):
