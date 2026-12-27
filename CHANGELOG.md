@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.13.0] - 2026-12-27
+
+### Added
+
+- Test classes and recipes for Node and Java ([c4f1850](https://github.com/edu2105/imnot/commit/c4f18506ec84e7c9007de1b10b9d57d098c20d49))
+- `pytest-imnot`, a package that installs imnot and its pytest plugin ([71358ab](https://github.com/edu2105/imnot/commit/71358ab5ec9de71b2bff18f8d4ce82fc9f18dd80))
+- Import an OpenAPI document from the admin UI, or with `POST /imnot/admin/partners/import/openapi` ([fe1c228](https://github.com/edu2105/imnot/commit/fe1c22899cb58e4be489a6b61acf4301dfa3688c))
+- The OpenAPI import joins jobs with a result on another path, or shared by several operations ([81146e0](https://github.com/edu2105/imnot/commit/81146e04117385cd5b0795bda007fe335a70866c))
+
+### Fixed
+
+- Keep the body of requests that offer HTTP/2, such as every POST of Java's HttpClient ([e44e769](https://github.com/edu2105/imnot/commit/e44e769b76dec3308ba187eade7c366e0204ce16))
+- `imnot import openapi --force` leaves no payload files of the earlier import, and partner.yaml is always UTF-8 ([47536cb](https://github.com/edu2105/imnot/commit/47536cb81a7cea5aaadc060328649435aa29e6c7))
+- Polling jobs whose result is on another path run in the tester and survive a Builder save ([348849d](https://github.com/edu2105/imnot/commit/348849d189f0a5dfa09a8d16b77cd58c69a48f71))
+
 ## [1.12.0] - 2026-12-27
 
 ### Added
