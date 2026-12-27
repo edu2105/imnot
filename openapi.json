@@ -124,6 +124,38 @@
         }
       }
     },
+    "/imnot/admin/rate-limits": {
+      "get": {
+        "summary": "Rate Limit Report",
+        "description": "How close the requests came to every rate limit. Filters: partner, session.",
+        "operationId": "rate_limit_report_imnot_admin_rate_limits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Reset Rate Limits",
+        "description": "Start every rate limit again, or only those of ?partner= or ?session=.",
+        "operationId": "reset_rate_limits_imnot_admin_rate_limits_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/imnot/admin/requests": {
       "get": {
         "summary": "List Requests",
@@ -252,6 +284,53 @@
             "schema": {
               "type": "string",
               "title": "Partner Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/imnot/admin/partners/{partner_name}/entities/{entity_name}": {
+      "post": {
+        "summary": "Create Entity",
+        "description": "Generate entities (``entities:`` in the YAML) and put them in their datapoints' payloads.\n\nOptional JSON body: ``{variant, values, seed, count}``. With ``X-Imnot-Session`` the payloads are that\nsession's, otherwise the global ones.",
+        "operationId": "create_entity_imnot_admin_partners__partner_name__entities__entity_name__post",
+        "parameters": [
+          {
+            "name": "partner_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Partner Name"
+            }
+          },
+          {
+            "name": "entity_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Entity Name"
             }
           }
         ],

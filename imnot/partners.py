@@ -138,7 +138,8 @@ def _diff_keys(old: dict, new: dict, where: str, out: list[str], skip: set[str] 
 # merge_from, these are carried over from the current file (see merge_unmanaged_fields).
 # Everything else is the form's to decide, so a field the user removed in the form stays removed.
 _UNMANAGED_DATAPOINT_KEYS = {"description", "webhook"}
-_UNMANAGED_ENDPOINT_KEYS = {"validate", "delay_ms", "fail"}
+_UNMANAGED_PARTNER_KEYS = {"rate_limits", "entities"}
+_UNMANAGED_ENDPOINT_KEYS = {"validate", "delay_ms", "fail", "rate_limit_cost"}
 _UNMANAGED_RESPONSE_KEYS = {
     "headers",
     "payload_by",
@@ -162,6 +163,7 @@ def merge_unmanaged_fields(old_yaml: str, new_yaml: str) -> str:
     if not isinstance(old, dict) or not isinstance(new, dict):
         return new_yaml
 
+    _carry(old, new, _UNMANAGED_PARTNER_KEYS)
     old_dps = {dp.get("name"): dp for dp in old.get("datapoints") or [] if isinstance(dp, dict)}
     for new_dp in new.get("datapoints") or []:
         old_dp = old_dps.get(new_dp.get("name")) if isinstance(new_dp, dict) else None
@@ -178,6 +180,9 @@ def merge_unmanaged_fields(old_yaml: str, new_yaml: str) -> str:
             if old_ep is None:
                 continue
             _carry(old_ep, new_ep, _UNMANAGED_ENDPOINT_KEYS)
+            old_limit = old_ep.get("rate_limit")
+            if isinstance(old_limit, list) or (isinstance(old_limit, dict) and "limit" in old_limit):
+                _carry(old_ep, new_ep, {"rate_limit"})  # the form only shows (and removes) requests_per_minute
             old_resp, new_resp = old_ep.get("response"), new_ep.get("response")
             if isinstance(old_resp, dict) and isinstance(new_resp, dict):
                 keys = _UNMANAGED_RESPONSE_KEYS | _UNMANAGED_RESPONSE_KEYS_BY_PATTERN.get(pattern, set())

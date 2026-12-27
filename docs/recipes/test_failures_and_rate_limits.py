@@ -40,7 +40,6 @@ def test_a_client_without_enough_retries_gets_the_error(imnot_session):
 
 
 def test_the_fourth_call_in_a_minute_is_rate_limited(imnot_session):
-    # A rate limit is per endpoint, not per session, like a real API key: keep it to one test.
     imnot_session.set_payload("flakyco", "quotes", {"quote": 99})
 
     with httpx.Client(base_url=imnot_session.url, headers=imnot_session.headers) as api:

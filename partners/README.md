@@ -43,6 +43,8 @@ datapoints:                 # list of one or more datapoints (see below)
 | `partner` | Yes | Used in admin URLs: `/imnot/admin/{partner}/...`; must match `^[a-zA-Z0-9_-]{1,64}$` |
 | `description` | No | Shown in `GET /imnot/admin/partners` |
 | `datapoints` | Yes | At least one required |
+| `rate_limits` | No | Limits shared by all the partner's endpoints, see [Rate limiting](#rate-limiting) |
+| `entities` | No | Invented data for the payloads, see [Generated data](#generated-data-entities) |
 
 ---
 
@@ -103,7 +105,8 @@ endpoints:
 | `validate` | No | Request validation rules — see [Request validation](#request-validation) section |
 | `delay_ms` | No | Add latency to every response of this endpoint — see [Failures and latency](#failures-and-latency) |
 | `fail` | No | Return a simulated error instead of the normal response — see [Failures and latency](#failures-and-latency) |
-| `rate_limit` | No | Requests-per-minute ceiling — `fetch` pattern only, see [Rate limiting](#rate-limiting) section |
+| `rate_limit` | No | One or more limits, enforced or only checked — see [Rate limiting](#rate-limiting) section |
+| `rate_limit_cost` | No | How much a request weighs in the rules with `unit: cost` (default 1) |
 
 ---
 
@@ -1080,49 +1083,180 @@ placeholder from the other block renders empty; a list in a header is joined wit
 
 ## Rate limiting
 
-`fetch`-pattern endpoints can declare a `rate_limit:` block. imnot enforces a requests-per-minute ceiling with a token bucket; once exceeded, it returns `429` with a `Retry-After` header instead of the mock response — checked before `validate:` and before any payload/session work.
+Two uses, with the same rules:
 
-Rate limiting is **opt-in**: absence of `rate_limit:` means no limit is applied.
+- **Make the mock limit you**, like the partner does, to test how your code reacts to a `429`.
+- **Check that your code respects a limit.** With `enforce: false` nothing is rejected: imnot only counts, and
+  [reports](#did-my-code-stay-within-the-limit) the peak and every request that went over.
 
-### Structure
+Rules go on one endpoint (`rate_limit:`, a rule or a list) or on the whole partner (`rate_limits:`, a list whose
+count is shared by all its endpoints). All the rules that apply to a request must let it through:
 
 ```yaml
-rate_limit:
-  requests_per_minute: <positive integer>
+partner: harbourpms
+rate_limits:
+  - {name: per-second, limit: 10, per: 1s, by: credential}
+  - {name: daily, limit: 5000, per: 1d, algorithm: fixed_window, by: headers.X-Hotel-Id}
+datapoints:
+  - name: rates
+    pattern: fetch
+    endpoints:
+      - method: GET
+        path: /harbourpms/rates
+        rate_limit: {limit: 60, per: 1m}       # also this one, for this endpoint alone
+        response: {status: 200}
 ```
 
-`requests_per_minute` is the only recognized key. The bucket is shared across all callers of the endpoint — the key is `(partner, datapoint, method, path)`, not the caller's session — the same way a real partner enforces a ceiling per API credential, not per individual test.
+`rate_limit: {requests_per_minute: 60}` is short for a token bucket of 60 per minute.
 
-### 429 response shape
+| Field | Default | Description |
+|-------|---------|-------------|
+| `limit` | required | How many |
+| `per` | required, except for `concurrency` | `500ms`, `10s`, `1m`, `1h`, `1d`, or a number of seconds |
+| `algorithm` | `sliding_window` | See below |
+| `burst` | `limit` (token), `0` (leaky) | `token_bucket`: how many can go at once. `leaky_bucket`: how many can wait (at most 60 s) |
+| `window` | `clock` | `fixed_window`: starts on the clock (`1m` at :00, `1d` at midnight UTC) or at the `first_request` |
+| `by` | everyone together | One or several of `credential`, `ip`, `endpoint`, `headers.<name>`, `query.<name>`, `path.<name>`, `body.<field>`: each value has its own count |
+| `unit` | `requests` | `cost`: each request counts its endpoint's `rate_limit_cost` instead of 1 |
+| `count_rejected` | `false` | Rejected requests count too, so retrying without waiting keeps you out |
+| `block_for` | — | Going over the limit blocks everything for this long, e.g. `5m` |
+| `enforce` | `true` | `false`: count and report, never reject |
+| `headers` | — | Quota headers on every answer, see below |
+| `retry_after` | `seconds` | Format of `Retry-After`: `seconds`, `http-date` or `none` |
+| `error` | `429` | The rejection's status, body and headers ([`error:`](#partner-shaped-errors-error)) |
+| `name` | from the rule | Identifies it in the report and in `{{rule}}` |
+| `only` | all | `rate_limits:` only: the endpoints it applies to, e.g. `["GET /harbourpms/rates"]` |
+
+**Algorithms.** Pick the one in the partner's documentation. If it only says "100 per minute", `sliding_window`
+is the safest reading: code that stays within it also stays within a `fixed_window`, or a `token_bucket` with the
+default `burst`, of the same numbers. The other three can reject requests it allows.
+
+| `algorithm` | Behaviour |
+|-------------|-----------|
+| `sliding_window` | Never more than `limit` in any `per` |
+| `sliding_counter` | The approximation many gateways use: the previous window counts in proportion to how much it overlaps |
+| `fixed_window` | A counter that restarts every `per`; two bursts can meet at the boundary |
+| `token_bucket` | Allows a burst, then refills at `limit`/`per` |
+| `leaky_bucket` | Answers at `limit`/`per`: up to `burst` requests are held until their turn, the rest are rejected |
+| `concurrency` | At most `limit` requests in progress. Combine it with `delay_ms`, or answers are too fast to overlap |
+
+**Requests that weigh more.** `rate_limit_cost:` on an endpoint is a number, or where to read it in the request
+(`query.limit`, `body.count`…). It counts in the rules with `unit: cost`.
+
+**Quota headers.** `headers:` takes a style, or a mapping of your own:
+
+| `headers` | Sends |
+|-----------|-------|
+| `x-ratelimit` | `X-RateLimit-Limit`, `-Remaining`, `-Reset` (Unix time) |
+| `x-ratelimit-seconds` | The same, with `-Reset` in seconds from now |
+| `ratelimit` | `RateLimit-Limit`, `-Remaining`, `-Reset` (seconds) |
+| `ratelimit-structured` | `RateLimit-Policy: "name";q=60;w=60` and `RateLimit: "name";r=59;t=60`, listing every rule |
+
+With several rules, the first three describe the one that rejected or the closest to its limit. In your own
+headers and in `error:` you can use `{{limit}}`, `{{remaining}}`, `{{used}}`, `{{reset}}` (Unix time),
+`{{reset_after}}` and `{{retry_after}}` (seconds), `{{reset_iso}}`, `{{window}}` (seconds) and `{{rule}}`.
+
+### Did my code stay within the limit?
+
+`GET /imnot/admin/rate-limits` (`?partner=`, `?session=`) has one entry per rule, session and `by` value:
 
 ```json
 {
-  "detail": "Rate limit exceeded: 60 requests per minute"
+  "partner": "harbourpms", "scope": "partner", "rule": "per-second", "algorithm": "sliding_window",
+  "limit": 10, "description": "10 requests per second", "enforced": false, "session_id": null, "by": {},
+  "status": "exceeded", "requests": 340, "peak": 14, "peak_at": "2026-12-27T10:00:03.120+00:00",
+  "exceeded": 6, "early_retries": 0,
+  "exceeded_by": [{"at": "2026-12-27T10:00:03.018+00:00", "request": "GET /harbourpms/rates", "used": 11}]
 }
 ```
 
-The response also includes a `Retry-After` header (seconds, integer) telling the caller how long to wait before the bucket refills enough to allow another request.
+- `exceeded` counts the requests over the limit, `exceeded_by` lists the first 10, and `peak` is the most that was
+  in use at once, including a request that was rejected.
+- `early_retries`: requests that came before the last `Retry-After` was over.
+- The count does not come from the request journal, so its 1000-entry cap does not matter in a long run.
+- Credentials show up as a fingerprint, never as they were sent.
 
-### Example
+`DELETE /imnot/admin/rate-limits` starts again. In pytest: `imnot_session.assert_within_rate_limits()`.
+
+### Good to know
+
+- **Each session has its own count**, so tests do not use up each other's quota. Requests without a session
+  share one, like the clients of one account.
+- Limits are checked before `fail:`, `delay_ms`, `validate:` and the payload.
+- State is in memory: a restart, or replacing the partner over HTTP, starts it again. Changed rules on a route that
+  stays need a restart (or `POST /imnot/admin/partners?force=true`), like `validate:`.
+- Not covered: limits by bandwidth, by calendar month, or that change with the partner's load.
+
+---
+
+## Generated data (`entities:`)
+
+Invented data that agrees with itself: one call makes up a reservation and puts it in every payload that mentions
+it, so the webhook, the detail and the list all have the same id and dates. It works for anything: rates, guests,
+availability.
 
 ```yaml
-- name: quotes
-  pattern: fetch
-  endpoints:
-    - method: GET
-      path: /partner/quotes
-      rate_limit:
-        requests_per_minute: 60
-      response:
-        status: 200
+partner: harbourpms
+datapoints: [...]          # reservation-created (callback), reservation (fetch), reservations (paginated)
+
+entities:
+  reservation:
+    values:                                    # generated from top to bottom
+      id: "R-{{digits(8)}}"
+      guest: "{{first_name}} {{last_name}}"
+      nights: "{{int(1, 7)}}"
+      check_in: "{{today(+10d)}}"
+      check_out: "{{date(check_in, nights)}}"  # uses the values above it
+      status: CONFIRMED
+    payloads:                                  # by datapoint
+      reservation-created: {reservationId: "{{id}}"}
+      reservation: {id: "{{id}}", guest: "{{guest}}", stay: {from: "{{check_in}}", to: "{{check_out}}"}}
+      reservations: {id: "{{id}}", status: "{{status}}"}
+    variants:                                  # optional: what changes in each one
+      cancelled: {status: CANCELLED}
+      long_stay: {nights: 30}
 ```
 
-### Notes
+```python
+booking = imnot_session.create("harbourpms", "reservation", guest="Ana Silva")   # give any value yourself
+imnot_session.fire_webhook("harbourpms", "reservation-created", my_webhook_url)
+assert my_service.saved_ids() == [booking["id"]]
 
-- **v1 scope: `fetch` pattern, plus `paginated` endpoints using `pagination.style: page_number_url`.** Declaring `rate_limit:` on any other pattern, or on a `paginated` endpoint using any other pagination style (`offset_limit`, `cursor`, plain `page_number`), raises a `ValueError` at startup.
-- Bucket state is in-memory only — it resets on every server restart (including `--reload` dev-mode restarts) and is not shared across multiple imnot instances.
-- `rate_limit:` is not hot-reloadable via `POST /imnot/admin/reload` — changing `requests_per_minute` requires a restart, matching `validate:`.
-- `rate_limit:` is per-endpoint, not per-datapoint, the same as `validate:`.
+booking.update("cancelled")                    # the same reservation, now cancelled
+```
+
+Or over HTTP, `POST /imnot/admin/partners/harbourpms/entities/reservation`, with an optional body and
+`X-Imnot-Session` (without it, the payloads are the global ones):
+
+| Body field | Description |
+|------------|-------------|
+| `variant` | One of the entity's `variants` |
+| `values` | Values to use instead of the generated ones |
+| `seed` | The same seed makes the same entity. It comes back in the answer (and in the `repr` of the Python object), to reproduce a failure. Dates made with `today` and `now` still follow the calendar |
+| `count` | How many to make, up to 1000 |
+
+The answer has `items`, each with its `seed`, `values` and `payloads`.
+
+**Where each payload goes.** A datapoint with `payload_by` gets it under the entity's `key` (its first value, unless
+you set `key: <value name>`). A `paginated` one gets it as one more item of the list, in the place of the item with
+the same key if there is one. Any other datapoint keeps only the last one.
+
+**Generators**
+
+| Write | Get |
+|-------|-----|
+| `{{uuid}}` | A UUID |
+| `{{digits(8)}}`, `{{letters(4)}}` | Random digits, as text, or capital letters |
+| `{{int(1, 7)}}`, `{{decimal(80, 250)}}` | A number between the two; `decimal` has two decimals |
+| `{{choice(LIS01, OPO02)}}` | One of them, as text |
+| `{{multiply(rate, nights)}}` | The product of two values |
+| `{{first_name}}`, `{{last_name}}`, `{{email}}` | An invented person. Emails are `@example.com`, which nobody receives |
+| `{{today}}`, `{{today(+10d)}}` | A date (UTC) |
+| `{{now}}`, `{{now(-2h)}}` | A date and time, `2027-01-31T10:00:00Z` |
+| `{{date(check_in, nights)}}`, `{{date(check_in, +2w)}}` | Another date plus some days, or an offset in `m`, `h`, `d` or `w` |
+
+Alone in a string, a placeholder keeps its type (`"{{nights}}"` → `3`). Payloads can also use the placeholders of
+[response templating](#response-templating) and webhooks, such as `{{request_id}}`; those are filled in when it is sent.
 
 ---
 
@@ -1206,8 +1340,8 @@ Run `imnot validate` to check all of this automatically. Unknown keys (usually t
 - [ ] No endpoint in this file shares `method` + `path` with an endpoint in any other partner file — imnot enforces this at startup and will refuse to start if a conflict is detected
 - [ ] If `validate:` is declared on an endpoint, only `body`, `query`, and `headers` are valid top-level keys — unknown keys raise an error at startup
 - [ ] Field rules under `validate:` use only recognized attributes: `required`, `type`, `allowed`, `pattern`, `min`, `max` — unknown attributes raise an error at startup
-- [ ] `rate_limit:` is only declared on `fetch`-pattern endpoints, or on `paginated` endpoints using `pagination.style: page_number_url` — declaring it on any other pattern, or on a `paginated` endpoint using any other pagination style, raises an error at startup
-- [ ] `rate_limit.requests_per_minute` must be a positive integer; unknown keys under `rate_limit:` raise an error at startup
+- [ ] Every `entities:` payload names a datapoint that takes payloads, and uses only names in its `values`
+- [ ] Every rate limit rule has `limit` and `per` (or `requests_per_minute` alone); one shared by several endpoints goes in the partner's `rate_limits:`
 - [ ] Every `path` starts with `/`, every `method` is a standard HTTP verb and every `status` is an integer between 100 and 599
 - [ ] After saving, call `POST /imnot/admin/reload` or restart the server to pick up changes
 

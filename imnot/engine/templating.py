@@ -104,3 +104,9 @@ def render(value: Any, context: dict[str, Any]) -> Any:
         return found if isinstance(found, str) else json.dumps(found)
 
     return _PLACEHOLDER.sub(_sub, value)
+
+
+def lookup(context: dict[str, Any], expr: str) -> Any:
+    """The value ``body.a.b``, ``headers.x``… points to in *context*, or None. No braces, no text around it."""
+    found = _lookup(context, expr)
+    return None if found is _MISSING else found

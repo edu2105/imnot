@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-import time
 from typing import Any, Callable
 from urllib.parse import urlencode
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
-from imnot.engine.errors import rate_limit_response, validation_error_response
+from imnot.engine.errors import validation_error_response
 from imnot.engine.patterns import no_payload_response
-from imnot.engine.rate_limiter import RateLimiter
 from imnot.engine.session_id import SCOPE_PREFIX_KEY
 from imnot.engine.session_store import SessionStore, _now
 from imnot.engine.validator import validate_request
@@ -23,26 +21,14 @@ def make_paginated_handler(
     store: SessionStore,
     default_limit: int,
     pagination_ref: list[dict] | None = None,
-    limiter: RateLimiter | None = None,
 ) -> Callable:
     dp_name = datapoint.name
     status_code: int = endpoint.response.get("status", 200)
     if pagination_ref is None:
         pagination_ref = [datapoint.pagination or {}]
-    if limiter is None:
-        limiter = RateLimiter()
     validate_rules = endpoint.validate
-    rate_limit = endpoint.rate_limit
-    capacity = rate_limit["requests_per_minute"] if rate_limit is not None else None
-    refill_per_second = capacity / 60 if rate_limit is not None else None
 
     async def handler(request: Request) -> Response:
-        if rate_limit is not None:
-            key = (partner, dp_name, endpoint.method, endpoint.path)
-            allowed, retry_after = limiter.check(key, capacity, refill_per_second, time.time())
-            if not allowed:
-                return rate_limit_response(rate_limit, capacity, retry_after)
-
         if validate_rules is not None:
             body: Any = None
             if validate_rules.get("body"):

@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 import math
 import re
 import shutil
 import time
+import uuid
 from importlib.metadata import version as _pkg_version
 from importlib.resources import files as _res_files
 from pathlib import Path
@@ -33,6 +35,7 @@ from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from imnot.config import UIConfig
+from imnot.engine.entities import generate, merge_payload
 from imnot.engine.faults import with_faults
 from imnot.engine.metrics import get_metrics
 from imnot.engine.patterns.async_ import make_async_handlers
@@ -41,7 +44,8 @@ from imnot.engine.patterns.oauth import make_oauth_handler
 from imnot.engine.patterns.paginated import make_paginated_handler
 from imnot.engine.patterns.push import delivery_config, fire_callback, make_fire_handler, make_push_handler
 from imnot.engine.patterns.static import make_static_handler
-from imnot.engine.rate_limiter import RateLimiter
+from imnot.engine.rate_limiter import RateLimiter, with_rate_limits
+from imnot.engine.rate_rules import parse_rules
 from imnot.engine.session_id import SESSION_ID_PATTERN
 from imnot.engine.session_store import SessionStore
 from imnot.engine.stress_router import register_stress_routes
@@ -67,6 +71,7 @@ from imnot.partners import (
 from imnot.postman import build_postman_collection
 
 _cli_logger = logging.getLogger("imnot.cli")
+MAX_ENTITIES_PER_CALL = 1000
 _SESSION_ID = re.compile(rf"^{SESSION_ID_PATTERN}$")
 _http_logger = logging.getLogger("imnot.http")
 logger = _cli_logger  # startup / registration events go to the CLI stream
@@ -264,11 +269,17 @@ def _register_consumer_routes(
     # the new ones. Re-adding a live route would leave two routes (the old one still wins) and,
     # for paginated, point its config ref at a list the live handler no longer reads.
     known = {key for key, who in registered_routes.items() if who == owner}
+    partner_rules = parse_rules(partner.rate_limits, partner.partner, "partner") if partner.rate_limits else []
 
     def _add(endpoint: EndpointDef, handler: Any) -> None:
         """Register canonical path + trailing-slash alias (hidden from schema), with delay_ms/fail applied."""
         path, method = endpoint.path, endpoint.method
         handler = with_faults(handler, endpoint, app.state.fault_counters)
+        scope = f"{method.upper()} {path}"
+        rules = parse_rules(endpoint.rate_limit, scope, scope) if endpoint.rate_limit else []
+        handler = with_rate_limits(
+            handler, partner.partner, scope, partner_rules + rules, limiter, cost=endpoint.rate_limit_cost
+        )
         app.add_api_route(path, handler, methods=[method])
         if path != "/":
             app.add_api_route(path + "/", handler, methods=[method], include_in_schema=False)
@@ -298,7 +309,7 @@ def _register_consumer_routes(
             if (endpoint.method.upper(), endpoint.path) in known:
                 continue
             _check_route_collision(endpoint.method, endpoint.path, partner.partner, datapoint.name, registered_routes)
-            handler = make_fetch_handler(partner.partner, datapoint, endpoint, store, limiter)
+            handler = make_fetch_handler(partner.partner, datapoint, endpoint, store)
             _add(endpoint, handler)
             registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
             logger.debug("Registered fetch route %s %s", endpoint.method, endpoint.path)
@@ -342,9 +353,7 @@ def _register_consumer_routes(
             ref_key = (partner.partner, datapoint.name, endpoint.method.upper(), endpoint.path)
             pagination_ref: list[dict] = [datapoint.pagination or {}]
             paginated_config_refs[ref_key] = pagination_ref
-            handler = make_paginated_handler(
-                partner.partner, datapoint, endpoint, store, default_limit, pagination_ref, limiter
-            )
+            handler = make_paginated_handler(partner.partner, datapoint, endpoint, store, default_limit, pagination_ref)
             _add(endpoint, handler)
             registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
             logger.debug("Registered paginated route %s %s", endpoint.method, endpoint.path)
@@ -356,6 +365,7 @@ def _unregister_partner_routes(app: FastAPI, partner_name: str) -> None:
     owned = {key for key, owner in registered.items() if owner.split("/", 1)[0] == partner_name}
     admin_dps = {k for k in app.state.registered_admin_dps if k[0] == partner_name}
     _unregister_routes(app, owned, admin_dps)
+    app.state.rate_limiter.reset(partner=partner_name)
 
 
 def _unregister_routes(app: FastAPI, route_keys: set[tuple[str, str]], admin_dps: set[tuple[str, str]]) -> None:
@@ -659,6 +669,18 @@ def _register_infra_routes(
         counters.clear()
         return JSONResponse({"status": "ok", "cleared": cleared})
 
+    async def rate_limit_report(request: Request) -> JSONResponse:
+        """How close the requests came to every rate limit. Filters: partner, session."""
+        q = request.query_params
+        return JSONResponse(request.app.state.rate_limiter.report(q.get("partner"), q.get("session")))
+
+    async def reset_rate_limits(request: Request) -> JSONResponse:
+        """Start every rate limit again, or only those of ?partner= or ?session=."""
+        q = request.query_params
+        return JSONResponse(
+            {"status": "ok", "cleared": request.app.state.rate_limiter.reset(q.get("partner"), q.get("session"))}
+        )
+
     async def list_requests(request: Request) -> JSONResponse:
         """Request journal, newest first. Filters: partner, datapoint, session, method; limit (1-1000, default 50)."""
         q = request.query_params
@@ -746,6 +768,67 @@ def _register_infra_routes(
             return JSONResponse(status_code=422, content={"detail": f"partner.yaml is not valid YAML: {exc}"})
         return JSONResponse(raw)
 
+    async def create_entity(partner_name: str, entity_name: str, request: Request) -> JSONResponse:
+        """Generate entities (``entities:`` in the YAML) and put them in their datapoints' payloads.
+
+        Optional JSON body: ``{variant, values, seed, count}``. With ``X-Imnot-Session`` the payloads are that
+        session's, otherwise the global ones.
+        """
+
+        def error(status: int, detail: str) -> JSONResponse:
+            return JSONResponse(status_code=status, content={"detail": detail})
+
+        partner = next((p for p in partners if p.partner == partner_name), None)
+        if partner is None:
+            return error(404, f"Partner '{partner_name}' not found.")
+        entity = partner.entities.get(entity_name)
+        if entity is None:
+            return error(404, f"'{partner_name}' has no entity '{entity_name}'. It has: {sorted(partner.entities)}")
+        raw = await request.body()
+        try:
+            body = json.loads(raw) if raw.strip() else {}
+        except (ValueError, RecursionError):
+            return error(400, "Invalid JSON body")
+        known = {"variant", "values", "seed", "count"}
+        if not isinstance(body, dict) or set(body) - known:
+            return error(400, f"The body must be a JSON object with keys {sorted(known)}, all optional")
+        count, seed = body.get("count", 1), body.get("seed")
+        values, variant = body.get("values") or {}, body.get("variant")
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_ENTITIES_PER_CALL:
+            return error(422, f"'count' must be an integer from 1 to {MAX_ENTITIES_PER_CALL}")
+        if not isinstance(values, dict) or not isinstance(variant, str | None):
+            return error(422, "'values' must be an object and 'variant' a string")
+        if isinstance(seed, bool) or not isinstance(seed, str | int | None):
+            return error(422, "'seed' must be a string or an integer")
+        session_id = request.headers.get("X-Imnot-Session") or None
+        if session_id is not None and not _SESSION_ID.match(session_id):
+            return error(400, "Session id must be 1-128 letters, digits, '.', '_', ':' or '-'")
+
+        base = uuid.uuid4().hex[:12] if seed is None else str(seed)
+        seeds = [base] if count == 1 else [f"{base}-{i}" for i in range(1, count + 1)]
+        try:
+            items = [generate(entity, s, values, variant) for s in seeds]
+        except ValueError as exc:
+            return error(422, str(exc))
+        for dp in (dp for dp in partner.datapoints if dp.name in entity.payloads):
+            payload = store.resolve_payload(partner_name, dp.name, session_id)
+            payload_by = any(ep.response.get("payload_by") for ep in dp.endpoints)
+            for item in items:
+                payload = merge_payload(entity, dp.name, payload_by, dp.pattern == "paginated", payload, item)
+            if session_id is None:
+                store.store_global_payload(partner_name, dp.name, payload)
+            else:
+                store.store_session_payload(partner_name, dp.name, payload, session_id=session_id)
+        return JSONResponse(
+            status_code=201,
+            content={
+                "partner": partner_name,
+                "entity": entity_name,
+                "session_id": session_id,
+                "items": [{"seed": i.seed, "values": i.values, "payloads": i.payloads} for i in items],
+            },
+        )
+
     async def list_partners() -> JSONResponse:
         def _serialize_dp(dp: DatapointDef) -> dict:
             callback_delay: int | None = None
@@ -765,7 +848,9 @@ def _register_infra_routes(
                         "method": ep.method,
                         "path": ep.path,
                         "step": ep.step,
-                        "requests_per_minute": ep.rate_limit.get("requests_per_minute") if ep.rate_limit else None,
+                        "requests_per_minute": ep.rate_limit.get("requests_per_minute")
+                        if isinstance(ep.rate_limit, dict)
+                        else None,
                     }
                     for ep in dp.endpoints
                 ],
@@ -1189,6 +1274,8 @@ def _register_infra_routes(
     app.add_api_route("/imnot/admin/sessions", list_sessions, methods=["GET"])
     app.add_api_route("/imnot/admin/sessions/{session_id}", delete_session, methods=["DELETE"])
     app.add_api_route("/imnot/admin/faults", reset_faults, methods=["DELETE"])
+    app.add_api_route("/imnot/admin/rate-limits", rate_limit_report, methods=["GET"])
+    app.add_api_route("/imnot/admin/rate-limits", reset_rate_limits, methods=["DELETE"])
     app.add_api_route("/imnot/admin/requests", list_requests, methods=["GET"])
     app.add_api_route("/imnot/admin/requests", clear_requests, methods=["DELETE"])
     app.add_api_route("/imnot/admin/partners", list_partners, methods=["GET"])
@@ -1196,6 +1283,7 @@ def _register_infra_routes(
     app.add_api_route("/imnot/admin/partners/examples", load_examples_handler, methods=["POST"])
     app.add_api_route("/imnot/admin/partners/{partner_name}", get_partner, methods=["GET"])
     app.add_api_route("/imnot/admin/partners/{partner_name}", delete_partner, methods=["DELETE"])
+    app.add_api_route("/imnot/admin/partners/{partner_name}/entities/{entity_name}", create_entity, methods=["POST"])
     app.add_api_route("/imnot/admin/reload", reload_partners, methods=["POST"])
     app.add_api_route("/imnot/admin/postman", postman_collection, methods=["GET"])
     logger.debug("Registered infra routes")

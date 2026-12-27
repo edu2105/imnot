@@ -100,9 +100,11 @@ More in [pytest fixtures and Python client](https://github.com/edu2105/imnot/blo
 
 - **Async flows are one block of YAML.** Submit-then-poll with "not ready yet" answers, webhooks that are signed and retried, token endpoints, paginated lists.
 - **Webhooks your real verification code accepts.** Signed like Stripe, Slack, GitHub, Shopify or Standard Webhooks, or in your own format. Sent after a request or whenever the test says so, and the test sees what your service answered.
+- **Data you do not have to write.** One call invents a reservation (or a rate, or a guest) and puts it in the webhook, the detail and the list, with the same id and dates that make sense. No demo reservation that is gone tomorrow.
 - **Every test has its own data.** A session separates them, so tests run in parallel against the same mock and never see each other's answers. It travels in the base URL, the API key or a header, so it works with vendor SDKs too.
 - **Reproduce the bug from the support ticket.** Upload the exact response the real API gave, while the mock is running, and run your code against it.
 - **The API can misbehave on purpose.** Slow answers, a `503` on the first calls and then a recovery, rate limits, validation errors shaped like the real ones.
+- **Know if your code respects the partner's rate limit.** Declare the limit (per second, per day, per hotel, by weight…) and one assertion tells you the peak and who went over. Or have the mock enforce it with `429`s.
 - **You can assert on what your code sent.** Every request to the mock is recorded, with its body and headers (secrets redacted).
 
 Each of these as a YAML file with a passing test: [recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md).

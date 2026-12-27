@@ -38,12 +38,17 @@ _SECRET_JSON_MEMBER = re.compile(
 _SECRET_FORM_PAIR = re.compile(rf"((?:^|&)[^=&]{{0,128}}(?:{_SECRET_PATTERN})[^=&]{{0,128}}=)[^&]*", re.IGNORECASE)
 
 
+def is_secret_name(name: str) -> bool:
+    """True for a header or field whose value is a credential, by its name."""
+    return name.lower() in _SECRET_HEADERS or _SECRET_WORDS.search(name) is not None
+
+
 def redact_headers(headers: list[tuple[bytes, bytes]]) -> dict[str, str]:
     out: dict[str, str] = {}
     for raw_name, raw_value in headers:
         name = raw_name.decode("latin-1").lower()
         value = raw_value.decode("latin-1")
-        out[name] = REDACTED if name in _SECRET_HEADERS or _SECRET_WORDS.search(name) else value
+        out[name] = REDACTED if is_secret_name(name) else value
     return out
 
 

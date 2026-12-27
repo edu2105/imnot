@@ -91,3 +91,18 @@ def test_new_reservation_is_fetched_and_stored_once(imnot_session, service, nigh
         "/harbourpms/oauth/token",
         "/harbourpms/v1/reservations/R-100",
     ]
+
+
+@pytest.mark.parametrize("variant", [None, "long_stay"])
+def test_smoke_with_an_invented_reservation(imnot_session, service, variant):
+    """No demo environment and no reservation that has to exist there: `entities:` in the YAML makes one up."""
+    booking = imnot_session.create("harbourpms", "reservation", variant)
+
+    imnot_session.fire_webhook("harbourpms", "reservation-created", service.webhook_url)
+    assert service.saved[-1]["id"] == booking["id"]
+    assert service.saved[-1]["checkOut"] == booking["check_out"]
+
+    # The guest cancels: the same reservation, announced again
+    booking.update("cancelled")
+    imnot_session.fire_webhook("harbourpms", "reservation-created", service.webhook_url)
+    assert (service.saved[-1]["id"], service.saved[-1]["status"]) == (booking["id"], "CANCELLED")

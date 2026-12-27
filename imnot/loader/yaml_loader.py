@@ -19,6 +19,8 @@ from typing import Any
 
 import yaml
 
+from imnot.engine.entities import Entity, parse_entities
+from imnot.engine.rate_rules import RateRule, cost_problem, parse_rules
 from imnot.engine.signing import signature_problem
 
 logger = logging.getLogger(__name__)
@@ -46,15 +48,23 @@ _VALIDATE_VALID_KEYS = {"body", "query", "headers"}
 _RULE_VALID_KEYS = {"required", "type", "allowed", "pattern", "min", "max"}
 _VALID_RULE_TYPES = {"string", "integer", "number", "boolean", "array", "object"}
 
-_RATE_LIMIT_VALID_KEYS = {"requests_per_minute"}
-
 # Keys the loader and the pattern handlers actually read. Anything else is almost always a typo
 # (``respose:``, ``vaildate:``) that would otherwise be ignored silently. Unknown keys are a
 # warning when the server loads partners and an error in ``imnot validate`` / ``generate``.
-_PARTNER_KEYS = {"partner", "description", "datapoints"}
+_PARTNER_KEYS = {"partner", "description", "datapoints", "rate_limits", "entities"}
 _DATAPOINT_KEYS = {"name", "description", "pattern", "endpoints", "pagination", "webhook"}
 _WEBHOOK_KEYS = {"url", "method", "headers", "signature", "retries"}
-_ENDPOINT_KEYS = {"method", "path", "step", "response", "validate", "rate_limit", "delay_ms", "fail"}
+_ENDPOINT_KEYS = {
+    "method",
+    "path",
+    "step",
+    "response",
+    "validate",
+    "rate_limit",
+    "rate_limit_cost",
+    "delay_ms",
+    "fail",
+}
 _FAIL_KEYS = {"status", "body", "headers", "first_n"}
 MAX_DELAY_MS = 60_000
 _RESPONSE_KEYS: dict[str, set[str]] = {
@@ -111,9 +121,10 @@ class EndpointDef:
     step: int | None  # polling step number (1/2/3); None for oauth/static/fetch
     response: dict[str, Any]  # raw response config from YAML
     validate: dict[str, Any] | None = None  # raw validate block; None when absent
-    rate_limit: dict[str, Any] | None = None  # raw rate_limit block; None when absent
+    rate_limit: dict[str, Any] | list | None = None  # raw rate_limit block; None when absent
     delay_ms: int | None = None  # added latency before every response (see engine/faults.py)
     fail: dict[str, Any] | None = None  # simulated failure block; None when absent
+    rate_limit_cost: int | str = 1  # weight in rules with unit: cost; or where to read it (query.limit)
 
 
 @dataclass
@@ -135,6 +146,8 @@ class PartnerDef:
     warnings: list[str] = field(default_factory=list)  # unknown keys found while parsing (see _PARTNER_KEYS)
     # Global payloads seeded from partners/<partner>/payloads/<datapoint>.json, keyed by datapoint name.
     seed_payloads: dict[str, Any] = field(default_factory=dict)
+    rate_limits: list[Any] | None = None  # raw rate_limits block: rules shared by every endpoint
+    entities: dict[str, Entity] = field(default_factory=dict)  # generated data, see engine/entities.py
 
 
 # Patterns whose responses come from an uploaded payload, so they get admin payload routes; oauth and
@@ -253,39 +266,12 @@ def _validate_validate_block(validate: Any, path_hint: str) -> None:
                 )
 
 
-def _validate_rate_limit_block(
-    rate_limit: Any, path_hint: str, pattern: str, pagination: dict[str, Any] | None = None
-) -> None:
-    allowed = pattern == "fetch" or (
-        pattern == "paginated" and pagination is not None and pagination.get("style") == "page_number_url"
-    )
-    if not allowed:
-        raise ValueError(
-            f"Endpoint {path_hint}: 'rate_limit:' is declared on a '{pattern}' pattern endpoint, but "
-            f"'rate_limit:' is only supported on 'fetch' pattern endpoints, or 'paginated' pattern endpoints "
-            f"using pagination.style 'page_number_url', in the current version"
-        )
-
-    if not isinstance(rate_limit, dict):
-        raise ValueError(f"Endpoint {path_hint}: 'rate_limit' must be a mapping (got {rate_limit!r})")
-    if "error" in rate_limit:
-        _validate_error_spec(rate_limit["error"], f"Endpoint {path_hint} rate_limit")
-        rate_limit = {k: v for k, v in rate_limit.items() if k != "error"}
-    unknown_top = set(rate_limit.keys()) - _RATE_LIMIT_VALID_KEYS
-    if unknown_top:
-        raise ValueError(
-            f"Endpoint {path_hint}: unknown key(s) under 'rate_limit:': {sorted(unknown_top)}. "
-            f"Allowed: {sorted(_RATE_LIMIT_VALID_KEYS)}"
-        )
-
-    if "requests_per_minute" not in rate_limit:
-        raise ValueError(f"Endpoint {path_hint}: 'rate_limit.requests_per_minute' is required")
-
-    value = rate_limit["requests_per_minute"]
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(
-            f"Endpoint {path_hint}: 'rate_limit.requests_per_minute' must be a positive integer (got {value!r})"
-        )
+def _validate_rate_limits(raw: Any, where: str, scope: str) -> list[RateRule]:
+    rules = parse_rules(raw, where, scope)
+    for rule in rules:
+        if rule.error is not None:
+            _validate_error_spec(rule.error, f"{where} rate limit '{rule.name}'")
+    return rules
 
 
 def _validate_pending_block(pending: Any, response: dict[str, Any], path: str, where: str) -> None:
@@ -381,7 +367,6 @@ def _check_unknown_keys(raw: dict[str, Any], known: set[str], where: str, warns:
 def _parse_endpoint(
     raw: dict[str, Any],
     pattern: str,
-    pagination: dict[str, Any] | None = None,
     warns: list[str] | None = None,
 ) -> EndpointDef:
     if not isinstance(raw, dict):
@@ -452,7 +437,13 @@ def _parse_endpoint(
 
     raw_rate_limit = raw.get("rate_limit")
     if raw_rate_limit is not None:
-        _validate_rate_limit_block(raw_rate_limit, f"{method.upper()} {path}", pattern, pagination)
+        _validate_rate_limits(raw_rate_limit, where, f"{method.upper()} {path}")
+    cost = raw.get("rate_limit_cost", 1)
+    if cost_problem(cost):
+        raise ValueError(
+            f"{where}: 'rate_limit_cost' must be a whole number, or where to read it: query.<name>, headers.<name>, "
+            f"path.<name> or body.<field> (got {cost!r})"
+        )
 
     return EndpointDef(
         method=method.upper(),
@@ -463,6 +454,7 @@ def _parse_endpoint(
         rate_limit=raw_rate_limit,
         delay_ms=delay_ms,
         fail=fail,
+        rate_limit_cost=cost,
     )
 
 
@@ -557,7 +549,7 @@ def _parse_datapoint(raw: dict[str, Any], partner: str, warns: list[str] | None 
                 ) from None
         pagination = raw_pagination
 
-    endpoints = [_parse_endpoint(e, pattern, pagination, warns) for e in raw_endpoints]
+    endpoints = [_parse_endpoint(e, pattern, warns) for e in raw_endpoints]
     if pattern == "polling":
         steps = [ep.step for ep in endpoints]
         repeated = sorted({s for s in steps if steps.count(s) > 1}, key=str)
@@ -593,6 +585,17 @@ def _parse_partner(raw: Any, source_path: Path, strict: bool = False) -> Partner
     warns: list[str] = []
     _check_unknown_keys(raw, _PARTNER_KEYS, f"Partner '{partner}'", warns)
     datapoints = [_parse_datapoint(dp, partner, warns) for dp in raw_datapoints]
+    rate_limits = raw.get("rate_limits")
+    if rate_limits is not None:
+        endpoints = {f"{ep.method} {ep.path}" for dp in datapoints for ep in dp.endpoints}
+        for rule in _validate_rate_limits(rate_limits, f"Partner '{partner}'", "partner"):
+            missing = sorted(set(rule.only) - endpoints)
+            if missing:
+                raise ValueError(f"Partner '{partner}': rate limit '{rule.name}': 'only' names no endpoint: {missing}")
+    entities: dict[str, Entity] = {}
+    if raw.get("entities") is not None:
+        takes_payload = {dp.name: dp.pattern == "paginated" for dp in datapoints if dp.pattern in PAYLOAD_PATTERNS}
+        entities = parse_entities(raw["entities"], f"Partner '{partner}'", takes_payload)
     if strict and warns:
         raise ValueError("; ".join(warns))
 
@@ -602,6 +605,8 @@ def _parse_partner(raw: Any, source_path: Path, strict: bool = False) -> Partner
         datapoints=datapoints,
         source_path=source_path,
         warnings=warns,
+        rate_limits=rate_limits,
+        entities=entities,
     )
 
 

@@ -15,8 +15,10 @@ It only wraps existing endpoints (see docs/admin-api.md); the pytest fixtures in
 
 from __future__ import annotations
 
+import functools
 import json
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -27,6 +29,32 @@ FIRE_TIMEOUT = 300.0  # a webhook is answered after its last attempt, waits betw
 
 class ImnotError(Exception):
     """The imnot server could not be reached, or answered an admin call with an error."""
+
+
+class ImnotEntity(Mapping):
+    """Something generated from ``entities:`` in the YAML. Read its values like a dict: ``reservation["id"]``."""
+
+    def __init__(self, create: Any, values: dict[str, Any], variant: str | None, item: dict[str, Any]) -> None:
+        self._create, self._given, self.variant = create, values, variant
+        self.seed: str = item["seed"]
+        self.fields: dict[str, Any] = item["values"]
+        self.payloads: dict[str, Any] = item["payloads"]
+
+    def __getitem__(self, name: str) -> Any:
+        return self.fields[name]
+
+    def __iter__(self) -> Any:
+        return iter(self.fields)
+
+    def __len__(self) -> int:
+        return len(self.fields)
+
+    def __repr__(self) -> str:
+        return f"ImnotEntity(seed={self.seed!r}, {self.fields!r})"  # in a failed test, how to get it again
+
+    def update(self, variant: str | None = None, **values: Any) -> ImnotEntity:
+        """The same entity, changed: by *variant* (default: the one it has) or by *values*. The mock answers with it."""
+        return self._create(variant=variant or self.variant, seed=self.seed, **{**self._given, **values})
 
 
 class ImnotClient:
@@ -80,6 +108,30 @@ class ImnotClient:
         """The current global payload of a datapoint (an uploaded one, or its ``payloads/`` file)."""
         return self._call("GET", f"/imnot/admin/{partner}/{datapoint}/payload").json()["payload"]
 
+    def create(
+        self,
+        partner: str,
+        entity: str,
+        variant: str | None = None,
+        *,
+        seed: str | int | None = None,
+        session: str | None = None,
+        **values: Any,
+    ) -> ImnotEntity:
+        """Generate an entity of the partner's ``entities:`` and put it in the payloads it belongs to.
+
+        *values* replace the generated ones. The same *seed* gives the same entity.
+        """
+        body = {"variant": variant, "seed": seed, "values": values}
+        response = self._call(
+            "POST",
+            f"/imnot/admin/partners/{partner}/entities/{entity}",
+            json={k: v for k, v in body.items() if v is not None},
+            headers={SESSION_HEADER: session} if session else {},
+        )
+        again = functools.partial(self.create, partner, entity, session=session)
+        return ImnotEntity(again, values, variant, response.json()["items"][0])
+
     def fire_webhook(
         self,
         partner: str,
@@ -132,6 +184,35 @@ class ImnotClient:
                 entry["json"] = None
         return entries
 
+    def rate_limits(self, partner: str | None = None, *, session: str | None = None) -> list[dict[str, Any]]:
+        """How close the requests came to every ``rate_limit``: ``GET /imnot/admin/rate-limits``."""
+        params = {k: v for k, v in {"partner": partner, "session": session}.items() if v is not None}
+        return self._call("GET", "/imnot/admin/rate-limits", params=params).json()
+
+    def assert_within_rate_limits(self, partner: str | None = None, *, session: str | None = None) -> None:
+        """Fail (AssertionError) if any rate limit was exceeded, or if no request was counted against one."""
+        report = self.rate_limits(partner, session=session)
+        if not report:
+            raise AssertionError(
+                "imnot: no request was counted against a rate limit, so there is nothing to check. "
+                "Does the partner have a rate_limit: or rate_limits: block, and did your code call it?"
+            )
+        problems = []
+        for entry in (e for e in report if e["exceeded"]):
+            by = ", ".join(f"{k}={v}" for k, v in entry["by"].items())
+            first = entry["exceeded_by"][0]
+            problems.append(
+                f"- {entry['partner']} '{entry['rule']}' ({entry['description']}{'; ' + by if by else ''}): "
+                f"{entry['exceeded']} of {entry['requests']} requests over the limit; peak {entry['peak']} of "
+                f"{entry['limit']} at {entry['peak_at']}; first: {first['request']} at {first['at']}"
+            )
+        if problems:
+            raise AssertionError("imnot: rate limit exceeded\n" + "\n".join(problems))
+
+    def reset_rate_limits(self, session: str | None = None) -> None:
+        """Start every rate limit again, or only one session's."""
+        self._call("DELETE", "/imnot/admin/rate-limits", params={"session": session} if session else {})
+
     def clear_requests(self, session: str | None = None) -> int:
         """Clear the journal, or only one session's entries. Returns how many were deleted."""
         params = {"session": session} if session else {}
@@ -170,6 +251,12 @@ class ImnotSession:
         """Copy the datapoint's global payload (or its ``payloads/`` file) into this session."""
         self.set_payload(partner, datapoint, self.client.get_payload(partner, datapoint))
 
+    def create(
+        self, partner: str, entity: str, variant: str | None = None, *, seed: str | int | None = None, **values: Any
+    ) -> ImnotEntity:
+        """Generate an entity in this session (see ``ImnotClient.create``)."""
+        return self.client.create(partner, entity, variant, seed=seed, session=self.id, **values)
+
     def fire_webhook(
         self,
         partner: str,
@@ -194,6 +281,14 @@ class ImnotSession:
     ) -> list[dict[str, Any]]:
         """This session's journal entries, newest first (see ``ImnotClient.requests``)."""
         return self.client.requests(partner, datapoint, session=self.id, method=method, limit=limit)
+
+    def rate_limits(self, partner: str | None = None) -> list[dict[str, Any]]:
+        """This session's requests against every ``rate_limit`` (see ``ImnotClient.rate_limits``)."""
+        return self.client.rate_limits(partner, session=self.id)
+
+    def assert_within_rate_limits(self, partner: str | None = None) -> None:
+        """Fail if this session's requests exceeded a rate limit (see ``ImnotClient``)."""
+        self.client.assert_within_rate_limits(partner, session=self.id)
 
     def delete(self) -> None:
         """Drop this session's payloads. Fine to call when none were set."""
