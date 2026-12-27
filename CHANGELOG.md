@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.11.0] - 2026-12-27
+
+### Added
+
+- Generated data that is the same in the webhook, the detail and the list ([0c441fb](https://github.com/edu2105/imnot/commit/0c441fb6b3f48adc2431a7eef17902fe66144c70))
+- Every common rate limit algorithm, partner-wide rules and a compliance report ([7fd34b6](https://github.com/edu2105/imnot/commit/7fd34b605d2873ca7d5e15564039b71621ac6695))
+- Real signature formats and webhooks with no submit ([ada976d](https://github.com/edu2105/imnot/commit/ada976d0256b5ae7266cf8cab0cd13b0bb95b1f3))
+- Join a session from the base URL or a credential ([7426a5d](https://github.com/edu2105/imnot/commit/7426a5da245961e98d6a55d1b453152ad8cc5698))
+
+### Changed
+
+- `rate_limit` counts each session apart; before, all sessions shared one count ([7fd34b6](https://github.com/edu2105/imnot/commit/7fd34b605d2873ca7d5e15564039b71621ac6695))
+- `rate_limit` is checked before `delay_ms` and `fail:`: a simulated failure uses quota, and a `429` is not delayed ([7fd34b6](https://github.com/edu2105/imnot/commit/7fd34b605d2873ca7d5e15564039b71621ac6695))
+
+### Documentation
+
+- README opens with what imnot is for and a smoke test with an invented reservation
+
 ## [1.10.0] - 2026-12-08
 
 ### Added
