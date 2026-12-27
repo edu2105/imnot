@@ -75,6 +75,8 @@ def _webhook_yaml(webhook, pattern="callback"):
         ({"method": "SEND"}, "'webhook.method'"),
         ({"headers": []}, "'webhook.headers' must"),
         ({"retries": {"attempts": 0}}, "'webhook.retries.attempts'"),
+        ({"signature": "k"}, "'webhook.signature' must be a mapping with keys"),
+        ({"signature": {"secret": "k", "sheme": "stripe"}}, "'webhook.signature' must be a mapping with keys"),
         ({"signature": {"secret": "k", "scheme": "paypal"}}, "'webhook.signature.scheme' must be one of"),
         ({"signature": {"secret": "k", "scheme": ["stripe"]}}, "'webhook.signature.scheme' must be one of"),
         ({"signature": {"secret": "k", "header": 3}}, "'webhook.signature.header' must be a non-empty"),
@@ -218,6 +220,12 @@ def test_reload_applies_webhook_edits_and_removal(client, receiver):
 
     client.delete("/imnot/admin/partners/pms")
     assert client.post(FIRE, json={"payload": {}}).status_code == 404
+
+
+def test_a_reload_with_a_broken_yaml_keeps_the_webhook_working(client, receiver):
+    client.yaml.write_text("partner: [")
+    assert client.post("/imnot/admin/reload").json()["status"] == "partial"
+    assert client.post(FIRE, json={"url": receiver.url, "payload": {"id": 1}}).json()["status"] == "delivered"
 
 
 def test_webhook_only_datapoint_is_listed_and_in_postman(client):

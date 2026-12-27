@@ -282,10 +282,8 @@ def make_fire_handler(partner: str, datapoint: DatapointDef, store: SessionStore
 
     def current(request: Request) -> DatapointDef:
         """The datapoint as last loaded: a reload does not register this route again."""
-        for p in getattr(request.app.state, "partners", []):
-            if p.partner == partner:
-                return next((dp for dp in p.datapoints if dp.name == dp_name), datapoint)
-        return datapoint
+        loaded = (dp for p in request.app.state.partners if p.partner == partner for dp in p.datapoints)
+        return next((dp for dp in loaded if dp.name == dp_name), datapoint)
 
     async def handler(request: Request) -> Response:
         raw = await request.body()
