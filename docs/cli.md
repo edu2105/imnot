@@ -14,6 +14,7 @@
 | `imnot stop` | Stop the running server (sends SIGTERM to PID in `imnot.pid`) |
 | `imnot stop --pid-file <path>` | Stop using an explicit PID file path |
 | `imnot validate` | Check every `partner.yaml` strictly (schema, unknown keys, payload files, route conflicts across partners); exits 1 on any problem. Good for CI. With no `partner.yaml` at all: a completely empty directory passes (zero partners is valid; dotfiles such as `.gitkeep` do not count), a directory with files or subfolders but no `<partner>/partner.yaml` fails (wrong layout), and a missing directory fails |
+| `imnot import openapi <file or URL>` | Create a partner from an OpenAPI 3 or Swagger 2 document. See [openapi.md](openapi.md) |
 | `imnot generate --file <path>` | Validate (strictly, like `imnot validate`) and scaffold a partner YAML into `partners/` |
 | `imnot generate --file <path> --dry-run --json` | Validate only — print structured result, write nothing |
 | `imnot export postman` | Generate a Postman collection v2.1 JSON from all loaded partners |
