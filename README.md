@@ -5,7 +5,7 @@
 [![PyPI version](https://badge.fury.io/py/imnot.svg)](https://badge.fury.io/py/imnot)
 
 **Mock the third-party APIs your integration tests depend on, including the async parts.**
-Polling jobs, signed webhooks with retries, OAuth tokens, paginated lists and failures on purpose, described in one YAML file. Each test gets its own data with one header, so suites run in parallel against the same mock.
+Polling jobs, signed webhooks with retries, OAuth tokens, paginated lists and failures on purpose, described in one YAML file. Each test gets its own data, with no change to your code, so suites run in parallel against the same mock.
 
 The name is what the mock would tell you: *"I'm not the real API."*
 
@@ -85,8 +85,8 @@ def test_report_is_fetched_once_it_is_ready(imnot_session):
     # What StayLink should answer, for this test only
     imnot_session.set_payload("staylink", "report", {"rows": 1204})
 
-    # Your code goes here; it needs imnot_session.url and imnot_session.headers
-    api = httpx.Client(base_url=imnot_session.url, headers=imnot_session.headers)
+    # Your code goes here; the base URL is all it needs
+    api = httpx.Client(base_url=imnot_session.base_url)
     job_id = api.post("/staylink/reports", json={"month": "2026-11"}).json()["job_id"]
     statuses = [api.get(f"/staylink/reports/{job_id}").status_code for _ in range(3)]
 
@@ -99,7 +99,8 @@ More in [pytest fixtures and Python client](https://github.com/edu2105/imnot/blo
 ## What it is good at
 
 - **Async flows are one block of YAML.** Submit-then-poll with "not ready yet" answers, webhooks that are signed and retried, token endpoints, paginated lists.
-- **Every test has its own data.** One header (`X-Imnot-Session`) separates them, so tests run in parallel against the same mock and never see each other's answers.
+- **Webhooks your real verification code accepts.** Signed like Stripe, Slack, GitHub, Shopify or Standard Webhooks, or in your own format. Sent after a request or whenever the test says so, and the test sees what your service answered.
+- **Every test has its own data.** A session separates them, so tests run in parallel against the same mock and never see each other's answers. It travels in the base URL, the API key or a header, so it works with vendor SDKs too.
 - **Reproduce the bug from the support ticket.** Upload the exact response the real API gave, while the mock is running, and run your code against it.
 - **The API can misbehave on purpose.** Slow answers, a `503` on the first calls and then a recovery, rate limits, validation errors shaped like the real ones.
 - **You can assert on what your code sent.** Every request to the mock is recorded, with its body and headers (secrets redacted).

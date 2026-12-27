@@ -19,6 +19,8 @@ from typing import Any
 
 import yaml
 
+from imnot.engine.signing import signature_problem
+
 logger = logging.getLogger(__name__)
 
 SUPPORTED_PATTERNS = {"oauth", "polling", "callback", "static", "fetch", "paginated"}
@@ -50,7 +52,8 @@ _RATE_LIMIT_VALID_KEYS = {"requests_per_minute"}
 # (``respose:``, ``vaildate:``) that would otherwise be ignored silently. Unknown keys are a
 # warning when the server loads partners and an error in ``imnot validate`` / ``generate``.
 _PARTNER_KEYS = {"partner", "description", "datapoints"}
-_DATAPOINT_KEYS = {"name", "description", "pattern", "endpoints", "pagination"}
+_DATAPOINT_KEYS = {"name", "description", "pattern", "endpoints", "pagination", "webhook"}
+_WEBHOOK_KEYS = {"url", "method", "headers", "signature", "retries"}
 _ENDPOINT_KEYS = {"method", "path", "step", "response", "validate", "rate_limit", "delay_ms", "fail"}
 _FAIL_KEYS = {"status", "body", "headers", "first_n"}
 MAX_DELAY_MS = 60_000
@@ -120,6 +123,7 @@ class DatapointDef:
     pattern: str  # "oauth" | "polling" | "fetch" | "static" | "callback" | "paginated"
     endpoints: list[EndpointDef]
     pagination: dict[str, Any] | None = None  # raw pagination block; None for non-paginated patterns
+    webhook: dict[str, Any] | None = None  # callback only: a webhook fired from the admin API, with no submit
 
 
 @dataclass
@@ -304,9 +308,37 @@ def _validate_pending_block(pending: Any, response: dict[str, Any], path: str, w
         raise ValueError(f"{where}: 'pending' needs '{{id}}' in the path, so each request is counted separately")
 
 
-_SIGNATURE_KEYS = {"secret", "header", "algorithm"}
-_SIGNATURE_ALGORITHMS = {"sha256", "sha512", "sha1"}
 _RETRY_KEYS = {"attempts", "backoff_seconds"}
+
+
+def _validate_delivery(headers: Any, signature: Any, retries: Any, where: str, prefix: str) -> None:
+    """The settings an endpoint's ``callback_*`` fields and a datapoint's ``webhook:`` block share."""
+    if headers is not None and not isinstance(headers, dict):
+        raise ValueError(f"{where}: '{prefix}headers' must be a mapping of header name to value")
+    if signature is not None and (problem := signature_problem(signature)):
+        field_name, _, message = problem.partition(" ")
+        raise ValueError(f"{where}: '{prefix}signature{field_name}' {message}")
+    if retries is not None:
+        if not isinstance(retries, dict) or set(retries) - _RETRY_KEYS:
+            raise ValueError(f"{where}: '{prefix}retries' must be a mapping with keys {sorted(_RETRY_KEYS)}")
+        attempts = retries.get("attempts", 1)
+        if isinstance(attempts, bool) or not isinstance(attempts, int) or not 1 <= attempts <= 10:
+            raise ValueError(f"{where}: '{prefix}retries.attempts' must be an integer from 1 to 10")
+        backoff = retries.get("backoff_seconds", 1)
+        if isinstance(backoff, bool) or not isinstance(backoff, (int, float)) or not 0 <= backoff <= 60:
+            raise ValueError(f"{where}: '{prefix}retries.backoff_seconds' must be a number from 0 to 60")
+
+
+def _validate_webhook_block(webhook: Any, where: str) -> None:
+    if not isinstance(webhook, dict) or set(webhook) - _WEBHOOK_KEYS:
+        raise ValueError(f"{where}: 'webhook' must be a mapping with keys {sorted(_WEBHOOK_KEYS)} (got {webhook!r})")
+    url = webhook.get("url")
+    if url is not None and (not isinstance(url, str) or not url.startswith(("http://", "https://"))):
+        raise ValueError(f"{where}: 'webhook.url' must be an http or https URL (got {url!r})")
+    method = webhook.get("method", "POST")
+    if not isinstance(method, str) or method.upper() not in _HTTP_METHODS:
+        raise ValueError(f"{where}: 'webhook.method' must be one of {sorted(_HTTP_METHODS)} (got {method!r})")
+    _validate_delivery(webhook.get("headers"), webhook.get("signature"), webhook.get("retries"), where, "webhook.")
 
 
 def _validate_callback_delivery(response: dict[str, Any], where: str) -> None:
@@ -318,27 +350,13 @@ def _validate_callback_delivery(response: dict[str, Any], where: str) -> None:
         delay_ok = False
     if not delay_ok:
         raise ValueError(f"{where}: 'callback_delay_seconds' must be a number of seconds (got {delay!r})")
-    headers = response.get("callback_headers")
-    if headers is not None and not isinstance(headers, dict):
-        raise ValueError(f"{where}: 'callback_headers' must be a mapping of header name to value")
-    signature = response.get("callback_signature")
-    if signature is not None:
-        if not isinstance(signature, dict) or set(signature) - _SIGNATURE_KEYS:
-            raise ValueError(f"{where}: 'callback_signature' must be a mapping with keys {sorted(_SIGNATURE_KEYS)}")
-        if not signature.get("secret") or not isinstance(signature["secret"], str):
-            raise ValueError(f"{where}: 'callback_signature.secret' is required (a string)")
-        if signature.get("algorithm", "sha256") not in _SIGNATURE_ALGORITHMS:
-            raise ValueError(f"{where}: 'callback_signature.algorithm' must be one of {sorted(_SIGNATURE_ALGORITHMS)}")
-    retries = response.get("callback_retries")
-    if retries is not None:
-        if not isinstance(retries, dict) or set(retries) - _RETRY_KEYS:
-            raise ValueError(f"{where}: 'callback_retries' must be a mapping with keys {sorted(_RETRY_KEYS)}")
-        attempts = retries.get("attempts", 1)
-        if isinstance(attempts, bool) or not isinstance(attempts, int) or not 1 <= attempts <= 10:
-            raise ValueError(f"{where}: 'callback_retries.attempts' must be an integer from 1 to 10")
-        backoff = retries.get("backoff_seconds", 1)
-        if isinstance(backoff, bool) or not isinstance(backoff, (int, float)) or not 0 <= backoff <= 60:
-            raise ValueError(f"{where}: 'callback_retries.backoff_seconds' must be a number from 0 to 60")
+    _validate_delivery(
+        response.get("callback_headers"),
+        response.get("callback_signature"),
+        response.get("callback_retries"),
+        where,
+        "callback_",
+    )
 
 
 def _validate_fail_block(fail: Any, where: str) -> None:
@@ -464,9 +482,19 @@ def _parse_datapoint(raw: dict[str, Any], partner: str, warns: list[str] | None 
             f"Supported: {sorted(SUPPORTED_PATTERNS)}"
         )
 
+    webhook = raw.get("webhook")
+    if webhook is not None:
+        where = f"Datapoint '{name}' in partner '{partner}'"
+        if pattern != "callback":
+            raise ValueError(f"{where}: 'webhook:' is only supported by the 'callback' pattern (got '{pattern}')")
+        _validate_webhook_block(webhook, where)
+
     raw_endpoints = raw.get("endpoints")
-    if not raw_endpoints:
-        raise ValueError(f"Datapoint '{name}' in partner '{partner}' has no endpoints")
+    if not raw_endpoints and webhook is not None:
+        raw_endpoints = []  # a webhook the partner sends on its own: there is nothing to submit
+    elif not raw_endpoints:
+        hint = " (a callback with no submit needs a 'webhook:' block)" if pattern == "callback" else ""
+        raise ValueError(f"Datapoint '{name}' in partner '{partner}' has no endpoints{hint}")
     if not isinstance(raw_endpoints, list):
         raise ValueError(f"Datapoint '{name}' in partner '{partner}': 'endpoints' must be a list")
     _check_unknown_keys(raw, _DATAPOINT_KEYS, f"Datapoint '{name}' in partner '{partner}'", warns)
@@ -545,6 +573,7 @@ def _parse_datapoint(raw: dict[str, Any], partner: str, warns: list[str] | None 
         pattern=pattern,
         endpoints=endpoints,
         pagination=pagination,
+        webhook=webhook,
     )
 
 

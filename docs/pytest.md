@@ -17,8 +17,19 @@ def test_sync_sends_the_hotel(imnot_session):
     assert imnot_session.requests()[0]["json"] == {"hotel": "H1"}
 ```
 
-Your code needs two things from the fixture: the base URL (`imnot_session.url`) and the session
-header (`imnot_session.headers`, i.e. `{"X-Imnot-Session": "<id>"}`) on every request it makes.
+Your code has to join the test's session. Pick what it can be configured with:
+
+| Your code lets you set… | Give it |
+|---|---|
+| The base URL | `imnot_session.base_url` |
+| The base URL and an API key, token or OAuth client secret | `imnot_session.url` and `imnot_session.api_key` |
+| The base URL and headers on every request | `imnot_session.url` and `imnot_session.headers` |
+
+So a vendor SDK works too, with no change to your code:
+
+```python
+stripe = StripeClient(imnot_session.api_key, base_addresses={"api": imnot_session.url})
+```
 
 ## Setup
 
@@ -50,6 +61,7 @@ asks for it, so runs that do not use it pay nothing.
 | `imnot.requests(partner=None, datapoint=None, session=None, method=None, limit=50)` | The request journal, newest first |
 | `imnot.clear_requests(session=None)` | Clear the journal, or one session's entries |
 | `imnot.session(session_id=None)` | A new session (what `imnot_session` gives you) |
+| `imnot.fire_webhook(partner, datapoint, url=None, payload=None, request_id=None)` | Send a `callback` datapoint's webhook now; returns what your service answered ([details](../partners/README.md#a-webhook-with-no-submit)) |
 | `imnot.reset_faults()` | Reset every `fail.first_n` counter, for all tests |
 | `imnot.health()` | `GET /healthz` |
 
@@ -60,11 +72,14 @@ A fresh session, so tests do not see each other's payloads or requests, even in 
 | | |
 |---|---|
 | `imnot_session.url` | Same as `imnot.url` |
+| `imnot_session.base_url` | The same server, with the session in the URL: `http://…/imnot/s/<id>` |
+| `imnot_session.api_key` | `imnot_<id>`: a credential that carries the session |
 | `imnot_session.headers` | `{"X-Imnot-Session": "<id>"}`: send them with every request |
 | `imnot_session.id` | The session id |
 | `imnot_session.set_payload(partner, datapoint, data)` | This test's payload. Call it once per datapoint the test touches |
 | `imnot_session.use_global(partner, datapoint)` | Copy the global payload (or the `payloads/` file) into this session |
-| `imnot_session.requests(partner=None, datapoint=None, method=None, limit=50)` | What was sent with this session's header, newest first |
+| `imnot_session.requests(partner=None, datapoint=None, method=None, limit=50)` | What was sent in this session, newest first |
+| `imnot_session.fire_webhook(partner, datapoint, url=None, payload=None, request_id=None)` | Send the webhook with this session's payload |
 
 Each entry of `requests()` is the one of [`GET /imnot/admin/requests`](admin-api.md#request-journal)
 (`method`, `path`, `query`, `headers`, `body`, `status`, `partner`, `datapoint`…) plus `json`: the body
@@ -72,11 +87,11 @@ parsed as JSON, or `None` if it is empty or not JSON.
 
 ## Things to know
 
-- **A session does not fall back to the global payload.** A request with the session header only
+- **A session does not fall back to the global payload.** A request in a session only
   gets payloads set in that session; anything else answers `404`, including datapoints that have a
   [`payloads/` file](../partners/README.md#payload-files). Either call
-  `imnot_session.use_global(partner, datapoint)` for those, or leave the header out for them.
-  `oauth` and `static` datapoints have no payload and work with or without the header.
+  `imnot_session.use_global(partner, datapoint)` for those, or call them outside the session.
+  `oauth` and `static` datapoints have no payload and work in or out of a session.
 - **Some state is shared by the whole run.** `rate_limit` buckets are per endpoint, not per session:
   two tests that both expect a `429` can affect each other. `imnot.reset_faults()` resets the
   counters of every session. A new session already starts its `fail.first_n` counters at zero, so
@@ -97,8 +112,22 @@ pytest --imnot-url http://localhost:8000      # or: IMNOT_URL=http://localhost:8
 ```
 
 If that server has an admin key, set `IMNOT_ADMIN_KEY` in the environment of the test run. This is
-also the way to go with `pytest-xdist` (otherwise each worker starts its own server, which works but
-costs a second per worker), and for a server running in Docker in CI ([ci.md](ci.md)).
+also the way to use a server running in Docker in CI ([ci.md](ci.md)).
+
+## In parallel, with pytest-xdist
+
+- **With `imnot_session`**, nothing to do: tests are isolated, whether each worker starts its own
+  server (the default, about a second per worker) or all share one with `--imnot-url`.
+- **With global payloads** (`imnot.set_payload`), do not share a server: tests on different workers
+  would overwrite each other's payloads. Keep the default, one server per worker, and clear what one
+  test leaves for the next:
+
+  ```python
+  @pytest.fixture(autouse=True)
+  def clean_imnot(imnot):
+      imnot.clear_requests()
+      imnot.reset_faults()
+  ```
 
 ## Turning it off
 
@@ -123,7 +152,7 @@ from imnot.client import ImnotClient
 with ImnotClient("http://localhost:8000", admin_key=None) as client:
     session = client.session("my-test")          # or client.session() for a random id
     session.set_payload("staylink", "reservation", {"reservationId": "R1"})
-    ...                                          # run your code with session.headers
+    ...                                          # run your code with session.base_url
     print(session.requests())
     session.delete()                             # drop the session's payloads
 ```

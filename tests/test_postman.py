@@ -270,11 +270,11 @@ def test_admin_subfolder_request_names_and_methods(fetch_partner):
 # ---------------------------------------------------------------------------
 
 
-def test_callback_admin_subfolder_has_5_requests(callback_field_partner):
+def test_callback_admin_subfolder_has_6_requests(callback_field_partner):
     col = build_postman_collection([callback_field_partner])
     dp_folder = col["item"][0]["item"][0]
     admin = next(i for i in dp_folder["item"] if i["name"] == "Admin")
-    assert len(admin["item"]) == 5
+    assert len(admin["item"]) == 6
 
 
 def test_callback_admin_subfolder_includes_retrigger(callback_field_partner):

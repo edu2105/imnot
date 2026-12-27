@@ -101,8 +101,8 @@ import httpx
 def test_cancelled_reservation(imnot_session):
     imnot_session.set_payload("staylink", "reservation", {"reservationId": "R1", "status": "CANCELLED"})
 
-    # your code goes here; it needs imnot_session.url and imnot_session.headers
-    response = httpx.get(f"{imnot_session.url}/staylink/v1/reservations/R1", headers=imnot_session.headers)
+    # your code goes here; the base URL is all it needs
+    response = httpx.get(f"{imnot_session.base_url}/staylink/v1/reservations/R1")
 
     assert response.json()["status"] == "CANCELLED"
     assert imnot_session.requests()[0]["path"] == "/staylink/v1/reservations/R1"

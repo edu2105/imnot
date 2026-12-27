@@ -761,6 +761,7 @@ def routes(partners_dir: str) -> None:
                 if dp.pattern == "callback":
                     retrigger = f"/imnot/admin/{partner.partner}/{dp.name}/callback/{{request_id}}/retrigger"
                     click.echo(f"    {'POST':<7} {retrigger}")
+                    click.echo(f"    {'POST':<7} /imnot/admin/{partner.partner}/{dp.name}/callback/fire")
 
     click.echo()
     click.echo("  INFRA ENDPOINTS")
@@ -883,6 +884,7 @@ def generate(file_path: str, partners_dir: str, dry_run: bool, json_output: bool
             if dp.pattern == "callback":
                 retrigger = f"/imnot/admin/{partner.partner}/{dp.name}/callback/{{request_id}}/retrigger"
                 click.echo(f"  {'POST':<7} {retrigger}")
+                click.echo(f"  {'POST':<7} /imnot/admin/{partner.partner}/{dp.name}/callback/fire")
 
     click.echo()
     if dry_run:

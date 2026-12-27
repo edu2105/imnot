@@ -65,7 +65,8 @@ datapoints:
 | `name` | Yes | Used in admin URLs: `/imnot/admin/{partner}/{name}/...` |
 | `description` | No | |
 | `pattern` | Yes | Must be one of: `oauth`, `polling`, `static`, `fetch`, `callback`, `paginated` |
-| `endpoints` | Yes | At least one required |
+| `endpoints` | Yes | At least one required, except in a `callback` datapoint with a [`webhook:`](#a-webhook-with-no-submit) block |
+| `webhook` | No | `callback` only: a webhook the partner sends on its own |
 
 **Rule:** one datapoint = one payload stored. If two API resources need separate
 payloads, define them as separate datapoints.
@@ -443,7 +444,7 @@ POSTs the result to a URL you provided.
 body field or header), stores the request, returns the configured status code with a
 `request_id`, then fires an outbound HTTP call to the callback URL with the stored payload.
 
-**Required endpoints:** exactly one endpoint (the submit).
+**Required endpoints:** exactly one endpoint (the submit), or none with a [`webhook:`](#a-webhook-with-no-submit) block.
 
 **Response config fields:**
 
@@ -455,7 +456,7 @@ body field or header), stores the request, returns the configured status code wi
 | `callback_method` | No | `POST` | HTTP method used for the outbound callback |
 | `callback_delay_seconds` | No | `0` | Seconds to wait before firing the callback |
 | `callback_headers` | No | — | Extra headers on the callback request, e.g. `{X-Source: imnot}`. Values support [templating](#response-templating) (`{{request_id}}`) |
-| `callback_signature` | No | — | `{secret, header, algorithm}`: HMAC of the exact JSON body sent, as `<algorithm>=<hex>` in `header` (default `X-Imnot-Signature`, algorithm `sha256`; also `sha512`, `sha1`) |
+| `callback_signature` | No | — | `{secret, …}`: sign the exact JSON body sent, like Stripe, Slack, GitHub… or in your own format. See [Signatures](#signatures). With only a `secret`: `<algorithm>=<hex>` in `X-Imnot-Signature`, HMAC-SHA256 |
 | `callback_retries` | No | 1 attempt | `{attempts: 1–10, backoff_seconds: 0–60}`: retry on a non-2xx answer or a network error, waiting `backoff_seconds × attempt` between tries |
 
 Exactly one of `callback_url_field` or `callback_url_header` must be present — specifying
@@ -529,6 +530,74 @@ curl -X POST http://localhost:8000/imnot/admin/partner/rate-push/callback/<reque
 - No session header → global payload used
 - No payload found → callback is skipped (warning logged); submit still returns the configured status
 - The retrigger uses the `session_id` from the original submit — no need to re-specify it
+
+#### Signatures
+
+`callback_signature` (and `webhook.signature`) needs a `secret` and, usually, a `scheme`, so the code that
+verifies the real provider's webhooks accepts imnot's:
+
+| `scheme` | Headers sent |
+|----------|--------------|
+| `github` | `X-Hub-Signature-256: sha256=<hex>` |
+| `shopify` | `X-Shopify-Hmac-Sha256: <base64>` |
+| `slack` | `X-Slack-Signature: v0=<hex>`, `X-Slack-Request-Timestamp` |
+| `standard-webhooks` ([spec](https://www.standardwebhooks.com), used by Svix) | `webhook-signature: v1,<base64>`, `webhook-id`, `webhook-timestamp`. The secret is base64, with or without `whsec_` |
+| `stripe` | `Stripe-Signature: t=<timestamp>,v1=<hex>` |
+
+For any other provider, set the fields yourself; they also override the scheme's:
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `header` | `X-Imnot-Signature` | Header that carries the signature |
+| `algorithm` | `sha256` | Also `sha512`, `sha1` |
+| `signed` | `"{body}"` | What is signed. `{body}`, `{timestamp}` (Unix seconds) and `{id}` are replaced |
+| `format` | `"{algorithm}={signature}"` | The header's value. `{signature}`, `{algorithm}`, `{timestamp}` and `{id}` are replaced |
+| `encoding` | `hex` | Of the signature: `hex` or `base64` |
+| `secret_encoding` | `text` | `base64` if the key is the decoded secret |
+| `timestamp_header`, `id_header` | — | Also send the timestamp or the event id in this header |
+
+```yaml
+callback_signature:
+  secret: test-secret
+  header: X-Pms-Signature
+  signed: "{timestamp}.{body}"
+  format: "ts={timestamp};sig={signature}"
+```
+
+`{id}` is the `request_id`: the same on every retry. Each attempt is signed again with the current time.
+
+#### A webhook with no submit
+
+Many webhooks answer no request: a new reservation, a cancellation. Leave `endpoints` out and add a
+`webhook:` block. All its fields are optional:
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `url` | — | Where to send it, when the call does not say |
+| `method` | `POST` | HTTP method |
+| `headers` | — | Extra headers; `{{request_id}}` is available |
+| `signature` | — | See [Signatures](#signatures) |
+| `retries` | 1 attempt | Same as `callback_retries` |
+
+```yaml
+- name: reservation-created
+  pattern: callback
+  webhook:
+    headers: {X-Event: reservation.created}
+    signature: {scheme: standard-webhooks, secret: whsec_dGVzdC1zZWNyZXQ=}
+    retries: {attempts: 3, backoff_seconds: 1}
+```
+
+Send it with `POST /imnot/admin/{partner}/{datapoint}/callback/fire`. The body is optional JSON: `url`,
+`payload` (default: the uploaded one, or the session's with `X-Imnot-Session`) and `request_id` (default: a
+new one; repeat one to deliver the same event twice). It answers when the delivery ends, retries included:
+
+```json
+{"status": "delivered", "request_id": "5c0e…", "url": "http://…", "attempts": [{"status": 500}, {"status": 200}]}
+```
+
+`status` is `delivered`, `failed` (every attempt) or `refused` (an address imnot does not call). The same
+route works for a `callback` with a submit endpoint, using that endpoint's `callback_*` settings.
 
 ---
 
@@ -1126,7 +1195,7 @@ Run `imnot validate` to check all of this automatically. Unknown keys (usually t
 - [ ] Polling steps that reference the generated UUID use `{id}` in their path
 - [ ] The polling fetch step has `returns_payload: true`
 - [ ] A `pending:` block has `times` (positive integer), is on a step whose path has `{id}`, and not on the submit step
-- [ ] Every `callback` datapoint has exactly one endpoint with exactly one of `callback_url_field` or `callback_url_header` set (not both, not neither)
+- [ ] Every `callback` datapoint has exactly one endpoint with exactly one of `callback_url_field` or `callback_url_header` set (not both, not neither), or a `webhook:` block and no endpoints
 - [ ] Every `paginated` datapoint has a `pagination:` block with `style` (`offset_limit`, `cursor`, `page_number`, or `page_number_url`) and `items_field` set
 - [ ] If `style: cursor`, `cursor_field` is also set in the `pagination:` block
 - [ ] If `style: page_number_url`, `next_url_field` and `previous_url_field` are both set in the `pagination:` block
@@ -1165,10 +1234,14 @@ or API documentation, follow this process:
 4. **Identify sync resources** — if an endpoint simply returns the current state of a
    single resource (not a list), use the `fetch` pattern.
 
-5. **One datapoint per independent resource** — if the API has `/reservations` and
+5. **Identify webhooks** — if the API calls you back after a request that includes the callback URL, use
+   `callback` with an endpoint. If it notifies you on its own (events, subscriptions), use `callback`
+   with a `webhook:` block and no endpoints. Pick the signature `scheme` the documentation describes.
+
+6. **One datapoint per independent resource** — if the API has `/reservations` and
    `/guests` as separate resources with separate payloads, define two datapoints.
 
-6. **Do not invent patterns** — only use patterns listed in this guide. If the API
+7. **Do not invent patterns** — only use patterns listed in this guide. If the API
    behaviour does not fit any listed pattern, flag it rather than forcing a fit.
 
-7. **Use the checklist above** before finalising the output.
+8. **Use the checklist above** before finalising the output.

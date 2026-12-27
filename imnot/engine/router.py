@@ -39,9 +39,10 @@ from imnot.engine.patterns.async_ import make_async_handlers
 from imnot.engine.patterns.fetch import make_fetch_handler
 from imnot.engine.patterns.oauth import make_oauth_handler
 from imnot.engine.patterns.paginated import make_paginated_handler
-from imnot.engine.patterns.push import delivery_config, fire_callback, make_push_handler
+from imnot.engine.patterns.push import delivery_config, fire_callback, make_fire_handler, make_push_handler
 from imnot.engine.patterns.static import make_static_handler
 from imnot.engine.rate_limiter import RateLimiter
+from imnot.engine.session_id import SESSION_ID_PATTERN
 from imnot.engine.session_store import SessionStore
 from imnot.engine.stress_router import register_stress_routes
 from imnot.loader.yaml_loader import (
@@ -66,7 +67,7 @@ from imnot.partners import (
 from imnot.postman import build_postman_collection
 
 _cli_logger = logging.getLogger("imnot.cli")
-_SESSION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_SESSION_ID = re.compile(rf"^{SESSION_ID_PATTERN}$")
 _http_logger = logging.getLogger("imnot.http")
 logger = _cli_logger  # startup / registration events go to the CLI stream
 
@@ -373,7 +374,13 @@ def _unregister_routes(app: FastAPI, route_keys: set[tuple[str, str]], admin_dps
         for key in store_dict
         if (key[2], key[3]) in route_keys and registered.get((key[2], key[3])) == f"{key[0]}/{key[1]}"
     }
-    admin_suffixes = ("payload", "payload/session", "payload/session/{session_id}", "callback/{request_id}/retrigger")
+    admin_suffixes = (
+        "payload",
+        "payload/session",
+        "payload/session/{session_id}",
+        "callback/{request_id}/retrigger",
+        "callback/fire",
+    )
     admin_paths = {f"/imnot/admin/{p}/{dp}/{suffix}" for (p, dp) in admin_dps for suffix in admin_suffixes}
 
     def _belongs(route: Any) -> bool:
@@ -518,6 +525,8 @@ def _register_admin_routes(
 
         retrigger.__name__ = f"admin_retrigger_{partner_name}_{dp_name}"
         app.add_api_route(retrigger_path, retrigger, methods=["POST"])
+        fire_path = f"/imnot/admin/{partner_name}/{dp_name}/callback/fire"
+        app.add_api_route(fire_path, make_fire_handler(partner_name, datapoint, store), methods=["POST"])
 
     logger.debug("Registered admin routes for %s/%s", partner_name, dp_name)
 
