@@ -2561,7 +2561,8 @@ img, svg {
           displayEl.textContent = 'Step 1: HTTP ' + step1Status + '\n\n' + step1Body
             + '\n\nStep N: fetching result for id=' + jobId + '…';
 
-          var fetchPath = submitPath + '/' + jobId;
+          // The result is where Location says; it is not always under the path of the submit.
+          var fetchPath = /^\/[^/]/.test(locationHdr || '') ? locationHdr : submitPath + '/' + jobId;
           var fetchHdrs = {};
           if (sessionId) fetchHdrs['X-Imnot-Session'] = sessionId;
           return fetch(fetchPath, { headers: fetchHdrs })
