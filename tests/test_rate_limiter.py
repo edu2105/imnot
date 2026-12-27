@@ -102,7 +102,9 @@ def test_concurrency_frees_the_slot():
 
 def test_costs_add_up():
     assert _run(_rule(limit=10), [0, 0, 0], cost=4) == [True, True, False]
-    assert _run(_rule(limit=10), [0], cost=11) == [False]
+    for algorithm in ("sliding_window", "sliding_counter", "fixed_window", "token_bucket"):
+        verdict = _verdict(_rule(algorithm=algorithm, limit=10), [0], cost=11)  # can never fit
+        assert not verdict.allowed and verdict.retry_after > 0, algorithm
 
 
 def test_rejected_requests_can_count_and_can_block():
@@ -128,9 +130,11 @@ def test_state_is_bounded(monkeypatch):
     limiter, rule = RateLimiter(), _rule(limit=1000)
     for i in range(10):
         limiter.check("p", [(rule, (str(i),), 1)], T0)
+    assert [key[-1] for key in limiter._entries] == [("7",), ("8",), ("9",)]
+    for _ in range(10):
         limiter.check("p", [(rule, ("9",), 1)], T0)
-    assert len(limiter._entries) == 3
-    assert len(limiter._entries[("p", "GET /x", rule.name, None, ("9",))].state.log) == 5
+    state = limiter._entries[("p", "GET /x", rule.name, None, ("9",))].state
+    assert len(state.log) == state.total == 5
 
 
 def test_rejection_is_logged(caplog):
@@ -195,6 +199,8 @@ def repr_yaml(datapoint, **partner):
 
 def test_partner_rules_and_costs_are_validated():
     endpoints = {"endpoints": [{"method": "GET", "path": "/x", "response": {}}]}
+    with pytest.raises(ValueError, match="'only' takes endpoints"):
+        parse_partner_yaml(repr_yaml(endpoints, rate_limits=[{"limit": 1, "per": 1, "only": "/x"}]))
     with pytest.raises(ValueError, match="must be a list"):
         parse_partner_yaml(repr_yaml(endpoints, rate_limits={"limit": 1, "per": 1}))
     with pytest.raises(ValueError, match=r"'only' names no endpoint: \['POST /x'\]"):
@@ -293,6 +299,13 @@ def test_by_counts_each_value_apart(make, by, first, second):
     client = make(f"[{{limit: 1, per: 1m, by: {by}}}]")
     first, second = ({"url": "/pms/hotels/1/rates", **kw} for kw in (first, second))
     assert [client.get(**kw).status_code for kw in (first, second, first, second)] == [200, 200, 429, 429]
+
+
+def test_requests_without_the_by_value_count_together(make):
+    client = make("[{limit: 1, per: 1m, by: [credential, query.hotel, body.id]}]")
+    assert _statuses(client, ["/pms/slow"] * 2) == [200, 429]
+    by = client.get("/imnot/admin/rate-limits").json()[0]["by"]
+    assert by == {"credential": None, "query.hotel": None, "body.id": None}
 
 
 def test_by_body_and_ip(make):
