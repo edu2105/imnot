@@ -113,6 +113,10 @@ def test_generators(template, check):
         ({"values": {"a": "{{int(5, 1)}}"}}, "cannot use"),
         ({"values": {"a": "{{today(soon)}}"}}, "cannot use"),
         ({"values": {"a": "{{uuid(1)}}"}}, "no arguments"),
+        ({"values": {"a": "{{choice()}}"}}, "at least one option"),
+        ({"values": {"a": True, "b": "{{multiply(a, 2)}}"}}, "'a' is not a number"),
+        ({"values": {"a": "{{int(1.5, 2)}}"}}, "'1.5' is not a whole number"),
+        ({"values": {"a": 3, "b": "{{date(a, 1)}}"}}, "'a' is not a date"),
         ({"key": "z"}, "'key' must be one of"),
         ({"key": ["a"]}, "'key' must be one of"),
         ({"payloads": {}}, "'payloads' is required"),
@@ -129,6 +133,25 @@ def test_bad_entities_are_load_errors(change, message):
     spec = {"values": {"a": 1}, "payloads": {"d": {"a": "{{a}}"}}, **change}
     with pytest.raises(ValueError, match=message):
         parse_entities({"e": spec}, "x", {"d": False, "l": True})
+
+
+def test_entities_must_be_a_mapping_with_valid_names():
+    for bad in ([], {}, "reservation"):
+        with pytest.raises(ValueError, match="'entities' must be a mapping"):
+            parse_entities(bad, "x", {})
+    with pytest.raises(ValueError, match="the name must be"):
+        parse_entities({"a/b": {}}, "x", {})
+
+
+def test_values_can_copy_others_and_webhook_placeholders_survive_inside_text():
+    spec = {"values": {"id": "{{digits(3)}}", "ref": "{{id}}"}, "payloads": {"d": "{{ref}}/{{request_id}}"}}
+    item = generate(parse_entities({"e": spec}, "x", {"d": False})["e"], "s")
+    assert item.values["ref"] == item.values["id"]
+    assert item.payloads["d"] == item.values["id"] + "/{{request_id}}"
+
+
+def test_a_bad_session_id_is_refused(client):
+    assert client.post(URL, headers={"X-Imnot-Session": "a b"}).status_code == 400
 
 
 def test_every_payload_talks_about_the_same_entity(client):
