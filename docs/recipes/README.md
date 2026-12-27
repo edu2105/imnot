@@ -6,11 +6,12 @@ it. The tests run in imnot's own CI, so what you copy works.
 | The API you depend on… | Mock | Test |
 |---|---|---|
 | Confirms a payment with a **signed webhook**, and retries when your endpoint fails | [bookingco/partner.yaml](partners/bookingco/partner.yaml) | [test_signed_webhook.py](test_signed_webhook.py) |
+| Announces **new reservations with a webhook** nobody asked for, behind OAuth, to a service that cannot send an imnot header | [harbourpms/partner.yaml](partners/harbourpms/partner.yaml) | [test_hotel_reservation_webhook.py](test_hotel_reservation_webhook.py) |
 | Runs an **export in the background**: submit, poll while it is `RUNNING`, download | [staylink/partner.yaml](partners/staylink/partner.yaml) | [test_async_export.py](test_async_export.py) |
 | Needs an **OAuth token** and returns a list **page by page with a cursor** | [ratesync/partner.yaml](partners/ratesync/partner.yaml) | [test_oauth_cursor_pagination.py](test_oauth_cursor_pagination.py) |
 | Answers **`503` or `429`** and then recovers | [flakyco/partner.yaml](partners/flakyco/partner.yaml) | [test_failures_and_rate_limits.py](test_failures_and_rate_limits.py) |
 
-All four partners are fictional.
+All five partners are fictional.
 
 ## Using one
 
@@ -22,7 +23,7 @@ All four partners are fictional.
 
 In each test, one function stands in for your code (`download_export`, `fetch_all_rates`,
 `get_with_retries`, or the local webhook receiver). Replace it with a call to yours, pointed at
-`imnot_session.url` and sending `imnot_session.headers`.
+`imnot_session.base_url`, or [another way to join the session](../pytest.md).
 
 ## Running them here
 

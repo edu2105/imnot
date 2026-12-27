@@ -20,6 +20,7 @@ For every `fetch`, `polling`, `callback`, or `paginated` datapoint, imnot auto-g
 | `POST` | `/imnot/admin/{partner}/{datapoint}/payload/session` | Upload session payload → returns `session_id`. Send an existing id in `X-Imnot-Session` (or `?session=<id>`) to add this datapoint to that session — one id can cover every datapoint a test touches. The id can be your own (1–128 of `A-Z a-z 0-9 . _ : -`), e.g. the test name |
 | `GET`  | `/imnot/admin/{partner}/{datapoint}/payload/session/{session_id}` | Inspect a session payload |
 | `POST` | `/imnot/admin/{partner}/{datapoint}/callback/{request_id}/retrigger` | Re-fire callback for a prior submit (`callback` pattern only) |
+| `POST` | `/imnot/admin/{partner}/{datapoint}/callback/fire` | Send the webhook now, with no submit (`callback` pattern only). Optional body `{url, payload, request_id}`; answers when the delivery ends with `status` and one entry per attempt. `400` without a URL, `404` without a payload, `422` for an address imnot does not call. See [A webhook with no submit](../partners/README.md#a-webhook-with-no-submit) |
 
 `oauth` and `static` datapoints do **not** get payload endpoints — their responses are fully defined by the YAML and never use the payload store.
 

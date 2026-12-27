@@ -1,0 +1,33 @@
+# Recipe: a hotel PMS that tells you about new reservations with a webhook nobody asked for,
+# and an API behind OAuth that your code reads with its own client.
+partner: harbourpms
+description: Property management system (fictional)
+
+datapoints:
+  - name: token
+    pattern: oauth
+    endpoints:
+      - method: POST
+        path: /harbourpms/oauth/token
+        response: {status: 200, expires_in: 3600}
+
+  - name: reservation
+    pattern: fetch
+    endpoints:
+      - method: GET
+        path: /harbourpms/v1/reservations/{id}
+        response:
+          status: 200
+          payload_by: id                     # the payload is {"<reservation id>": {...}}
+
+  - name: reservation-created
+    pattern: callback
+    webhook:                                 # no endpoint: the test decides when it is sent
+      headers:
+        X-Harbour-Event: reservation.created
+      signature:
+        scheme: standard-webhooks            # or stripe, slack, github, shopify, or your own format
+        secret: whsec_aGFyYm91ci1yZWNpcGUtc2VjcmV0
+      retries:
+        attempts: 3
+        backoff_seconds: 0

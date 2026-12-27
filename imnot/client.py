@@ -22,6 +22,7 @@ from typing import Any
 import httpx
 
 SESSION_HEADER = "X-Imnot-Session"
+FIRE_TIMEOUT = 300.0  # a webhook is answered after its last attempt, waits between retries included
 
 
 class ImnotError(Exception):
@@ -79,6 +80,34 @@ class ImnotClient:
         """The current global payload of a datapoint (an uploaded one, or its ``payloads/`` file)."""
         return self._call("GET", f"/imnot/admin/{partner}/{datapoint}/payload").json()["payload"]
 
+    def fire_webhook(
+        self,
+        partner: str,
+        datapoint: str,
+        url: str | None = None,
+        *,
+        payload: Any = None,
+        request_id: str | None = None,
+        session: str | None = None,
+    ) -> dict[str, Any]:
+        """Send a ``callback`` datapoint's webhook to *url* now, and wait for the receiver's answer.
+
+        *url* defaults to ``webhook.url`` in the YAML, *payload* to the uploaded one. Pass the
+        ``request_id`` of an earlier result to deliver the same event again.
+
+        Returns ``{"status": "delivered" | "failed" | "refused", "request_id", "url", "attempts"}``, with one
+        ``{"status": <code>}`` or ``{"error": <text>}`` per attempt. A receiver that fails is a result, not
+        an ``ImnotError``.
+        """
+        fields = {"url": url, "payload": payload, "request_id": request_id}
+        return self._call(
+            "POST",
+            f"/imnot/admin/{partner}/{datapoint}/callback/fire",
+            json={k: v for k, v in fields.items() if v is not None},
+            headers={SESSION_HEADER: session} if session else {},
+            timeout=FIRE_TIMEOUT,
+        ).json()
+
     def requests(
         self,
         partner: str | None = None,
@@ -114,9 +143,13 @@ class ImnotClient:
 
 
 class ImnotSession:
-    """One ``X-Imnot-Session``. Send ``headers`` with every request of the system under test.
+    """One session. The system under test joins it in any of three ways:
 
-    A request that carries the session header only sees payloads set in that session: there is
+    - ``base_url`` as the API's base URL: nothing else to change;
+    - ``url`` as the base URL and ``api_key`` as the API key, token or OAuth client secret;
+    - ``url`` as the base URL and ``headers`` on every request.
+
+    A request in a session only sees payloads set in that session: there is
     no fallback to the global payload or to ``payloads/`` files. Use ``use_global`` to copy one in.
     """
 
@@ -124,6 +157,8 @@ class ImnotSession:
         self.client = client
         self.id = session_id
         self.url = client.url
+        self.base_url = f"{client.url}/imnot/s/{session_id}"
+        self.api_key = f"imnot_{session_id}"
         self.headers = {SESSION_HEADER: session_id}
 
     def set_payload(self, partner: str, datapoint: str, data: Any) -> None:
@@ -134,6 +169,20 @@ class ImnotSession:
     def use_global(self, partner: str, datapoint: str) -> None:
         """Copy the datapoint's global payload (or its ``payloads/`` file) into this session."""
         self.set_payload(partner, datapoint, self.client.get_payload(partner, datapoint))
+
+    def fire_webhook(
+        self,
+        partner: str,
+        datapoint: str,
+        url: str | None = None,
+        *,
+        payload: Any = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Send the webhook with this session's payload (see ``ImnotClient.fire_webhook``)."""
+        return self.client.fire_webhook(
+            partner, datapoint, url, payload=payload, request_id=request_id, session=self.id
+        )
 
     def requests(
         self,

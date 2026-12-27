@@ -15,7 +15,7 @@ def no_payload_response(partner: str, datapoint: str, session_id: str | None) ->
         detail = f"No session payload found for session '{session_id}'"
         hint = (
             f"Create the session with POST /imnot/admin/{partner}/{datapoint}/payload/session "
-            "and send its session_id in X-Imnot-Session"
+            "with X-Imnot-Session, or drop the session from this request to get the global payload"
         )
     else:
         detail = f"No global payload found for {partner}/{datapoint}"

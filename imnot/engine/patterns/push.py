@@ -7,6 +7,7 @@ Responsibilities:
   outbound HTTP call to the callback URL with the stored payload.
 - Expose `make_push_handler` (called by the router at startup) and `fire_callback`
   (shared with the retrigger admin route in router.py).
+- Expose `make_fire_handler`: an admin route that sends the webhook on demand, with no submit.
 
 Config fields (all under `response:` in the endpoint YAML):
     callback_url_field    — body JSON field that contains the callback URL (mutually exclusive with header)
@@ -15,21 +16,22 @@ Config fields (all under `response:` in the endpoint YAML):
     callback_delay_seconds — seconds to wait before firing (default: 0)
     callback_headers      — extra headers, templated ({{request_id}}, {{body.x}}); a header whose
                             value renders empty or null is not sent
-    callback_signature    — {secret, header, algorithm}: HMAC of the exact JSON bytes sent; with a
-                            signature the body goes as compact JSON via content=, without one via json=
+    callback_signature    — {secret, scheme, …}, see engine/signing.py: HMAC of the exact JSON bytes sent; with
+                            a signature the body goes as compact JSON via content=, without one via json=
     callback_retries      — {attempts, backoff_seconds}: retry on non-2xx / network error, linear backoff
 
 Delivery settings are captured when the route is registered (restart to change them). The retrigger
-admin route reads them from the datapoint's first endpoint.
+admin route reads them from the datapoint's first endpoint. The fire admin route reads them on every
+call, from the datapoint's ``webhook:`` block or, without one, from its first endpoint.
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import json
 import logging
+import time
+import uuid
 from typing import Any, Callable
 
 import httpx
@@ -39,12 +41,12 @@ from fastapi.responses import JSONResponse, Response
 from imnot.engine.egress import CallbackPolicy
 from imnot.engine.errors import validation_error_response
 from imnot.engine.metrics import Metrics, get_metrics
+from imnot.engine.patterns import no_payload_response
 from imnot.engine.session_store import SessionStore
+from imnot.engine.signing import signature_headers
 from imnot.engine.templating import has_placeholders, render, request_context
 from imnot.engine.validator import validate_request
 from imnot.loader.yaml_loader import DatapointDef, EndpointDef
-
-DEFAULT_SIGNATURE_HEADER = "X-Imnot-Signature"
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +179,8 @@ async def fire_callback(
     delivery: dict[str, Any] | None = None,
     policy: CallbackPolicy | None = None,
     metrics: Metrics | None = None,
-) -> None:
+    payload: Any = None,
+) -> dict[str, Any]:
     """Resolve the stored payload, render its placeholders with *context*, and deliver it.
 
     Exported so the retrigger admin route can call it directly. *context* comes from the submit
@@ -185,17 +188,23 @@ async def fire_callback(
     *delivery* is ``delivery_config(endpoint.response)``: extra headers, an HMAC signature and retries.
     *policy* (``egress.CallbackPolicy``) is checked again before every attempt, after a fresh DNS lookup.
     *metrics*, when on, counts the outcome: delivered, failed (after the last attempt), refused or skipped.
-    """
+    *payload*, when given, is sent instead of the stored one.
 
-    def outcome(result: str) -> None:
+    Returns ``{"status": <outcome>, "attempts": [{"status": 500}, {"error": "…"}, …]}``.
+    """
+    tried: list[dict[str, Any]] = []
+
+    def outcome(result: str) -> dict[str, Any]:
         if metrics is not None:
             metrics.observe_callback(partner, datapoint, result)
+        return {"status": result, "attempts": tried}
 
     policy = policy or CallbackPolicy()
     if delay > 0:
         await asyncio.sleep(delay)
 
-    payload = store.resolve_payload(partner, datapoint, session_id)
+    if payload is None:
+        payload = store.resolve_payload(partner, datapoint, session_id)
     if payload is None:
         logger.warning(
             "Callback: no payload found for %s/%s (session=%s) — callback to %s skipped",
@@ -204,8 +213,7 @@ async def fire_callback(
             session_id,
             callback_url,
         )
-        outcome("skipped")
-        return
+        return outcome("skipped")
     if context is not None and has_placeholders(payload):
         payload = render(payload, context)
 
@@ -215,14 +223,14 @@ async def fire_callback(
     headers = {str(k): str(v) for k, v in rendered_headers.items() if v not in (None, "")}
     request_kwargs: dict[str, Any] = {"json": payload}
     signature = delivery.get("signature")
+    signed_body = b""
     if signature:
         # Sign the exact bytes sent, so the receiver can verify them like a real partner webhook.
-        body = json.dumps(payload, separators=(",", ":")).encode()
-        algorithm = signature.get("algorithm", "sha256")
-        digest = hmac.new(str(signature["secret"]).encode(), body, getattr(hashlib, algorithm)).hexdigest()
-        headers[signature.get("header", DEFAULT_SIGNATURE_HEADER)] = f"{algorithm}={digest}"
+        signed_body = json.dumps(payload, separators=(",", ":")).encode()
         headers.setdefault("Content-Type", "application/json")
-        request_kwargs = {"content": body}
+        request_kwargs = {"content": signed_body}
+    # The same id on every retry, so the receiver can recognise a redelivery.
+    event_id = str((context or {}).get("request_id") or uuid.uuid4())
     retries = delivery.get("retries") or {}
     attempts = int(retries.get("attempts", 1))
     backoff = float(retries.get("backoff_seconds", 1))
@@ -231,15 +239,16 @@ async def fire_callback(
         problem = await policy.problem(callback_url)
         if problem:
             logger.error("Callback: to %s refused: the URL %s", callback_url, problem)
-            outcome("refused")
-            return
+            return outcome("refused")
+        if signature:  # per attempt: receivers reject an old timestamp, so senders sign each retry again
+            headers.update(signature_headers(signature, signed_body, event_id, int(time.time())))
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.request(callback_method, callback_url, headers=headers, **request_kwargs)
+            tried.append({"status": resp.status_code})
             if resp.is_success:
                 logger.info("Callback: delivered to %s — HTTP %d (attempt %d)", callback_url, resp.status_code, attempt)
-                outcome("delivered")
-                return
+                return outcome("delivered")
             logger.error(
                 "Callback: to %s returned non-2xx status %d (attempt %d/%d)",
                 callback_url,
@@ -248,7 +257,81 @@ async def fire_callback(
                 attempts,
             )
         except Exception as exc:
+            tried.append({"error": f"{type(exc).__name__}: {exc}"})
             logger.error("Callback: to %s failed: %s (attempt %d/%d)", callback_url, exc, attempt, attempts)
         if attempt < attempts:
             await asyncio.sleep(backoff * attempt)  # linear backoff: 1×, 2×, 3× backoff_seconds
-    outcome("failed")
+    return outcome("failed")
+
+
+_FIRE_KEYS = {"url", "payload", "request_id"}
+
+
+def make_fire_handler(partner: str, datapoint: DatapointDef, store: SessionStore) -> Callable:
+    """``POST /imnot/admin/{partner}/{datapoint}/callback/fire``: send the webhook now, with no submit.
+
+    Body (optional): ``{url, payload, request_id}``. ``url`` defaults to ``webhook.url`` in the YAML,
+    ``payload`` to the uploaded one (the session's, with ``X-Imnot-Session``), ``request_id`` to a new id;
+    repeating one delivers the same event again. Answers when the delivery ends, retries included, with
+    what the receiver answered.
+    """
+    dp_name = datapoint.name
+
+    def error(status: int, detail: str) -> JSONResponse:
+        return JSONResponse(status_code=status, content={"detail": detail})
+
+    def current(request: Request) -> DatapointDef:
+        """The datapoint as last loaded: a reload does not register this route again."""
+        loaded = (dp for p in request.app.state.partners if p.partner == partner for dp in p.datapoints)
+        return next((dp for dp in loaded if dp.name == dp_name), datapoint)
+
+    async def handler(request: Request) -> Response:
+        raw = await request.body()
+        try:
+            body = json.loads(raw) if raw.strip() else {}
+        except (ValueError, RecursionError):
+            return error(400, "Invalid JSON body")
+        if not isinstance(body, dict) or set(body) - _FIRE_KEYS:
+            return error(400, f"The body must be a JSON object with keys {sorted(_FIRE_KEYS)}, all optional")
+
+        dp = current(request)
+        webhook = dp.webhook
+        if webhook is None:
+            response = dp.endpoints[0].response
+            delivery, method = delivery_config(response), response.get("callback_method", "POST")
+        else:
+            delivery, method = {k: webhook.get(k) for k in ("headers", "signature", "retries")}, webhook.get("method")
+
+        url = body.get("url") or (webhook or {}).get("url")
+        if not isinstance(url, str) or not url:
+            return error(400, "Say where to send it: 'url' in the body, or 'webhook.url' in partner.yaml")
+        request_id = body.get("request_id") or str(uuid.uuid4())
+        # It may go in a header (id_header, callback_headers), so only what a header can carry.
+        if not isinstance(request_id, str) or not request_id.isascii() or not request_id.isprintable():
+            return error(400, "'request_id' must be a string of printable ASCII characters")
+        policy: CallbackPolicy = getattr(request.app.state, "callback_policy", None) or CallbackPolicy()
+        problem = await policy.problem(url)
+        if problem:
+            return error(422, f"Webhook URL {problem}")
+
+        session_id = request.headers.get("X-Imnot-Session") or None
+        payload = body.get("payload")
+        if payload is None and store.resolve_payload(partner, dp_name, session_id) is None:
+            return no_payload_response(partner, dp_name, session_id)
+        result = await fire_callback(
+            store=store,
+            partner=partner,
+            datapoint=dp_name,
+            session_id=session_id,
+            callback_url=url,
+            callback_method=(method or "POST").upper(),
+            context={"request_id": request_id},
+            delivery=delivery,
+            policy=policy,
+            metrics=get_metrics(request.app),
+            payload=payload,
+        )
+        return JSONResponse({"status": result["status"], "request_id": request_id, "url": url, **result})
+
+    handler.__name__ = f"admin_fire_{partner}_{dp_name}"
+    return handler

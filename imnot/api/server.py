@@ -30,6 +30,7 @@ from imnot.engine.journal import JournalMiddleware
 from imnot.engine.limits import DEFAULT_MAX_REQUEST_BYTES, RequestSizeLimitMiddleware
 from imnot.engine.metrics import METRICS_PATH, register_metrics
 from imnot.engine.router import _IMNOT_VERSION, register_routes, seed_payloads
+from imnot.engine.session_id import SessionMiddleware
 from imnot.engine.session_store import SessionStore
 from imnot.engine.stress import StressStore
 from imnot.loader.yaml_loader import load_partners
@@ -162,6 +163,7 @@ def create_app(
         default_limit=default_limit,
         ui_config=ui_config,
     )
+    app.add_middleware(SessionMiddleware)  # last = outermost: auth, journal, logs and metrics see its result
     return app
 
 

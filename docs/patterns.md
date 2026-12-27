@@ -228,6 +228,27 @@ curl -X POST http://localhost:8000/imnot/admin/{partner}/{datapoint}/callback/{r
 
 The retrigger always uses the **current** stored payload, so you can update the payload between attempts.
 
+**A webhook with no submit** (a new reservation, a payment dispute): leave `endpoints` out and describe
+the delivery in a `webhook:` block. The test sends it when it wants, and gets back what your service answered:
+
+```yaml
+- name: reservation-created
+  pattern: callback
+  webhook:
+    url: http://localhost:3000/webhooks     # optional: the call below can say where
+    signature: {scheme: stripe, secret: whsec_test}
+    retries: {attempts: 3, backoff_seconds: 1}
+```
+
+```bash
+curl -X POST http://localhost:8000/imnot/admin/{partner}/{datapoint}/callback/fire \
+     -H "Content-Type: application/json" -d '{"url": "http://localhost:3000/webhooks", "payload": {"id": "R-1"}}'
+# {"status":"delivered","request_id":"5c0e…","url":"http://localhost:3000/webhooks","attempts":[{"status":200}]}
+```
+
+Signature schemes: `github`, `shopify`, `slack`, `standard-webhooks`, `stripe`, or your own format
+([reference](../partners/README.md#signatures)).
+
 ---
 
 ## `paginated`
@@ -557,5 +578,23 @@ SESSION=$(curl -s -X POST http://localhost:8000/imnot/admin/bookingco/charges/pa
 # Use the session in your request
 curl http://localhost:8000/bookingco/v1/charges -H "X-Imnot-Session: $SESSION"
 ```
+
+**When your code cannot send that header** (a vendor SDK, an HTTP client you do not control), put the
+session in something it can already be configured with. Both also work with no session upload first:
+
+| Where | Value | Good for |
+|-------|-------|----------|
+| Base URL | `http://localhost:8000/imnot/s/<session_id>` | Any client with a configurable base URL |
+| API key, token or password | `imnot_<session_id>` | SDKs that take a key. Read from any header, bare or after a scheme (`Bearer imnot_…`), and from Basic auth |
+| OAuth client secret | `imnot_<session_id>` | The [`oauth`](#oauth) pattern answers a token that carries the session on to the next calls |
+
+```bash
+curl http://localhost:8000/imnot/s/$SESSION/bookingco/v1/charges
+curl http://localhost:8000/bookingco/v1/charges -H "Authorization: Bearer imnot_$SESSION"
+```
+
+If a request has more than one, the header wins, then the URL, then the credential. `Location` headers
+and the absolute links of `page_number_url` keep the URL prefix. With Basic auth, use a session id
+without `:`.
 
 Multiple test users can run in parallel with isolated payloads — each gets their own `session_id`.

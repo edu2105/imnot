@@ -65,8 +65,8 @@ jobs:
 - The port is published on `127.0.0.1` only. There is no admin key here; do not publish the port
   on a shared network without `-e IMNOT_ADMIN_KEY=…` ([admin-api.md](admin-api.md#securing-admin-endpoints)).
 - From your tests, the admin API is plain HTTP: upload an answer with
-  `POST /imnot/admin/{partner}/{datapoint}/payload/session`, send the returned id as
-  `X-Imnot-Session`, and read what your code sent from `GET /imnot/admin/requests?session=<id>`
+  `POST /imnot/admin/{partner}/{datapoint}/payload/session`, point your code at
+  `http://127.0.0.1:8000/imnot/s/<returned id>` (or send the id [another way](patterns.md#session-isolation)), and read what your code sent from `GET /imnot/admin/requests?session=<id>`
   ([admin-api.md](admin-api.md)).
 - Pytest against this container instead of a local server: `pytest --imnot-url http://127.0.0.1:8000`.
 

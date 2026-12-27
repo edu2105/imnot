@@ -2341,6 +2341,22 @@ img, svg {
           + '</div>';
       }
 
+      if (pattern === 'callback') {
+        var wid = escHtml(partner + '-' + dp);
+        html += '<div class="acc-section">'
+          + '<h3>Send Webhook</h3>'
+          + '<div class="form-stack">'
+          + '<div class="form-group">'
+          + '<label class="form-label" for="acc-fire-url-' + wid + '">Your webhook URL (blank: webhook.url in the YAML)</label>'
+          + '<input id="acc-fire-url-' + wid + '" type="text" placeholder="http://localhost:3000/webhooks" class="form-input" style="width:100%;max-width:32rem;" />'
+          + '</div>'
+          + '<div><button onclick="fireWebhook(\'' + escHtml(partner) + '\',\'' + escHtml(dp) + '\',\'' + wid + '\')" class="btn btn-primary">Send now</button></div>'
+          + '<pre id="acc-fire-result-' + wid + '" class="response-display">Sends the uploaded payload and shows what your service answered.</pre>'
+          + '</div>'
+          + '</div>';
+      }
+      if (!endpoints.length) return html;  // a webhook with no submit: nothing to call
+
       var epOptions = endpoints.map(function (ep) {
         return '<option value="' + escHtml(ep.method + ' ' + ep.path) + '">'
           + escHtml(ep.method + ' ' + ep.path)
@@ -2434,6 +2450,22 @@ img, svg {
           notify('Session payload uploaded for ' + partner + '/' + dp + '.', 'ok');
         })
         .catch(function (e) { notify('Upload failed: ' + e.message, 'error'); });
+    }
+
+    // ---- Send webhook ----
+
+    function fireWebhook(partner, dp, id) {
+      var resultEl = document.getElementById('acc-fire-result-' + id);
+      var url = document.getElementById('acc-fire-url-' + id).value.trim();
+      var session = document.getElementById('acc-session-' + id).value.trim();
+      var headers = authHeaders();
+      if (session) headers['X-Imnot-Session'] = session;
+      resultEl.textContent = 'Sending…';
+      fetch('/imnot/admin/' + encodeURIComponent(partner) + '/' + encodeURIComponent(dp) + '/callback/fire',
+        { method: 'POST', headers: headers, body: JSON.stringify(url ? { url: url } : {}) })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { resultEl.textContent = JSON.stringify(d, null, 2); })
+        .catch(function (e) { resultEl.textContent = 'Error: ' + e.message; });
     }
 
     // ---- Endpoint tester ----

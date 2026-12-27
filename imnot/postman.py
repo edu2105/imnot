@@ -17,6 +17,7 @@ Collection structure:
                 ├── POST .../payload/session
                 ├── GET  .../payload/session/:session_id
                 └── POST .../callback/:request_id/retrigger  (callback only)
+                └── POST .../callback/fire                   (callback only)
 """
 
 from __future__ import annotations
@@ -208,6 +209,14 @@ def _admin_folder(partner_name: str, dp: DatapointDef) -> dict[str, Any]:
             {
                 "name": f"POST {retrigger}",
                 "request": {"method": "POST", "header": [], "url": _build_url(retrigger)},
+            }
+        )
+        fire = f"/imnot/admin/{partner_name}/{dp.name}/callback/fire"
+        fire_body = _raw_body({"url": "http://your-service/webhook"})
+        items.append(
+            {
+                "name": f"POST {fire}",
+                "request": {"method": "POST", "header": [ct], "body": fire_body, "url": _build_url(fire)},
             }
         )
 
