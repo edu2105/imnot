@@ -11,6 +11,10 @@ It creates `partners/<name>/partner.yaml` and one file per answer in `partners/<
 real ones, base path included, so your code only changes the host. From there it is a partner like any other: edit
 it, upload answers per test, add failures.
 
+In the admin UI, use **Import OpenAPI** in the Partners tab: choose the file or paste it. To load it into a running
+server from a script, `POST` it to [`/imnot/admin/partners/import/openapi`](admin-api.md). Both take one self-contained
+document; only the command follows references to files next to it.
+
 | Option | Description |
 |--------|-------------|
 | `--partner <name>` | Name of the partner. Default: from the document's title |

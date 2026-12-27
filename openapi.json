@@ -236,6 +236,23 @@
         }
       }
     },
+    "/imnot/admin/partners/import/openapi": {
+      "post": {
+        "summary": "Import Openapi Handler",
+        "description": "Create a partner from an OpenAPI 3 or Swagger 2 document (the body, JSON or YAML).\n\nQuery params, like the options of `imnot import openapi`:\n    partner (default: from the document's title), only (repeatable), base_path,\n    validate (bool), force (bool: replace the partner, payloads included).\n\nReturns 201 on create, 200 on replace, 409 if it exists, 422 if the document cannot be imported,\n403 when the partners directory cannot be written. Stateless mode keeps the partner in memory.",
+        "operationId": "import_openapi_handler_imnot_admin_partners_import_openapi_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/imnot/admin/partners/{partner_name}": {
       "get": {
         "summary": "Get Partner",

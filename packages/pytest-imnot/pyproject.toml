@@ -1,0 +1,48 @@
+# Installs imnot, whose own pytest plugin has the fixtures. This package adds no code: it exists so that
+# people who look for a pytest plugin find one. Release it with a `pytest-imnot-v*` tag (CONTRIBUTING.md).
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pytest-imnot"
+version = "1.0.0"
+description = "Mock the third-party APIs your code calls: webhooks, polling jobs, OAuth, pagination, rate limits and failures, over real HTTP."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "Eduardo Sanhueso", email = "edu2105@users.noreply.github.com" }
+]
+dependencies = [
+    "imnot>=1.12.0",
+    "pytest>=8.2.0",
+]
+keywords = [
+    "pytest", "pytest-plugin", "mock", "mock-server", "api-mocking", "integration-testing",
+    "webhooks", "polling", "oauth", "rate-limit", "openapi",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Testing :: Mocking",
+]
+
+[project.urls]
+Homepage = "https://github.com/edu2105/imnot"
+Documentation = "https://github.com/edu2105/imnot/blob/main/docs/pytest.md"
+Issues = "https://github.com/edu2105/imnot/issues"
+Changelog = "https://github.com/edu2105/imnot/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true  # metadata only

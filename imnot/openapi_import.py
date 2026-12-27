@@ -34,6 +34,7 @@ from imnot.loader.yaml_loader import is_reserved_path
 _METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
 _MAX_SAMPLE_VALUES = 2000  # values in one generated payload; deeper or later optional fields are left out
 _MAX_SAMPLE_DEPTH = 12
+_MAX_DOCUMENT_VALUES = 10_000_000  # the largest public documents have a few hundred thousand
 _PARAM = re.compile(r"\{([^{}]*)\}")
 _FORMATS = {
     "date": "2027-01-31",
@@ -107,7 +108,21 @@ def parse_document(text: str) -> dict[str, Any]:
             raise OpenAPIError(f"not valid JSON or YAML: {exc}") from None
     if not isinstance(doc, dict):
         raise OpenAPIError("not an OpenAPI document")
+    try:
+        if _size(doc, {}) > _MAX_DOCUMENT_VALUES:
+            raise OpenAPIError("the document is too large")
+    except RecursionError:
+        raise OpenAPIError("the document is nested too deeply") from None
     return doc
+
+
+def _size(node: Any, known: dict[int, int]) -> int:
+    """How many values *node* has once written out. A few lines of YAML aliases can stand for billions."""
+    if not isinstance(node, (dict, list)):
+        return 1
+    if id(node) not in known:
+        known[id(node)] = 1 + sum(_size(v, known) for v in (node.values() if isinstance(node, dict) else node))
+    return known[id(node)]
 
 
 def _normalized(node: Any, base: str) -> Any:

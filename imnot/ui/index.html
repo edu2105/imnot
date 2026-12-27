@@ -703,7 +703,7 @@ img, svg {
   border: 1px solid var(--color-border);
 }
 
-/* First use: no partners at all. Two ways in: the Builder, or the examples of `imnot init`. */
+/* First use: no partners at all. Three ways in: the Builder, an OpenAPI document, or the examples of `imnot init`. */
 .first-use {
   max-width: 34rem;
   margin: 0 auto;
@@ -1743,6 +1743,7 @@ img, svg {
               </svg>
               New Partner
             </button>
+            <button id="import-open" onclick="openImport()" class="btn btn-secondary">Import OpenAPI</button>
             <button onclick="loadPartners()" class="btn btn-secondary">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -1751,6 +1752,33 @@ img, svg {
             </button>
           </div>
         </div>
+        <dialog id="import-dialog" aria-labelledby="import-title" style="border:1px solid var(--color-border);border-radius:var(--radius-lg);background:var(--color-surface);color:var(--color-text);padding:var(--space-5);width:36rem;max-width:90vw;margin:auto;">
+          <h3 id="import-title" style="font-size:0.9375rem;font-weight:600;margin-bottom:var(--space-4);">Import an OpenAPI or Swagger document</h3>
+          <form id="import-form" class="form-stack" onsubmit="event.preventDefault();importOpenAPI(false)">
+            <div class="form-group">
+              <label class="form-label" for="import-file">File (JSON or YAML)</label>
+              <input id="import-file" type="file" accept=".json,.yaml,.yml" class="form-input" style="width:100%;" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="import-text">Or paste it here</label>
+              <textarea id="import-text" rows="4" spellcheck="false" class="form-textarea" placeholder="openapi: 3.0.3"></textarea>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="import-partner">Partner name</label>
+              <input id="import-partner" type="text" class="form-input" style="width:100%;" placeholder="Blank: from the document's title" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="import-only">Only these paths, operation ids or tags (one per line, * allowed)</label>
+              <textarea id="import-only" rows="2" spellcheck="false" class="form-textarea" placeholder="Blank: all of them. Example: /reservations*"></textarea>
+            </div>
+            <label class="toggle-row"><input type="checkbox" id="import-validate" /> Reject requests that do not follow the document</label>
+            <div id="import-result" role="status" hidden style="font-size:0.8125rem;line-height:1.5;max-height:14rem;overflow:auto;overflow-wrap:anywhere;"></div>
+            <div style="display:flex;gap:var(--space-3);justify-content:flex-end;">
+              <button type="button" class="btn btn-secondary" onclick="document.getElementById('import-dialog').close()">Close</button>
+              <button type="submit" id="import-submit" class="btn btn-primary">Import</button>
+            </div>
+          </form>
+        </dialog>
         <div id="partners-container" class="partners-grid">
           <div class="skeleton"></div>
           <div class="skeleton"></div>
@@ -2206,15 +2234,72 @@ img, svg {
         });
     }
 
+    // ---- Import OpenAPI ----
+
+    function openImport() {
+      document.getElementById('import-form').reset();
+      document.getElementById('import-result').hidden = true;
+      document.getElementById('import-dialog').showModal();
+    }
+
+    function _importResult(title, lines) {
+      var el = document.getElementById('import-result');
+      el.hidden = false;
+      el.innerHTML = '<strong>' + escHtml(title) + '</strong>'
+        + (lines.length
+          ? '<ul style="margin:0.25rem 0 0 1rem;list-style:disc;">'
+            + lines.map(function (l) { return '<li>' + escHtml(l) + '</li>'; }).join('') + '</ul>'
+          : '');
+    }
+
+    function importOpenAPI(force) {
+      var file = document.getElementById('import-file').files[0];
+      var body = file || document.getElementById('import-text').value;
+      if (!file && !body.trim()) { _importResult('Choose a file or paste the document.', []); return; }
+      var query = new URLSearchParams();
+      var name = document.getElementById('import-partner').value.trim();
+      if (name) query.set('partner', name);
+      document.getElementById('import-only').value.split('\n').forEach(function (line) {
+        if (line.trim()) query.append('only', line.trim());
+      });
+      if (document.getElementById('import-validate').checked) query.set('validate', 'true');
+      if (force) query.set('force', 'true');
+      var btn = document.getElementById('import-submit');
+      btn.disabled = true;
+      _importResult('Importing…', []);
+      fetch('/imnot/admin/partners/import/openapi?' + query, { method: 'POST', headers: authHeaders(), body: body })
+        .then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (d) {
+            btn.disabled = false;
+            if (r.status === 409 && !force) {
+              if (confirm('Partner \'' + d.partner + '\' already exists. Replace it, payloads included?')) importOpenAPI(true);
+              else _importResult('Nothing was changed.', []);
+              return;
+            }
+            if (!r.ok) throw new Error(d.detail || 'HTTP ' + r.status);
+            var lines = d.routes_conflicts.concat(d.notes);
+            _importResult('Imported ' + d.partner + ': ' + d.datapoints.length + ' datapoint(s)'
+              + (d.persisted ? '.' : ', in memory (gone on Reload or restart).')
+              + (lines.length ? ' To check:' : ''), lines);
+            return loadPartners();
+          });
+        })
+        .catch(function (e) {
+          btn.disabled = false;
+          _importResult('Could not import it: ' + e.message, []);
+        });
+    }
+
     function renderPartners(data) {
       var c = document.getElementById('partners-container');
       if (data && data.length) data.sort(function (a, b) { return a.partner.localeCompare(b.partner); });
       if (!data || !data.length) {
         c.innerHTML = '<div class="empty-state"><div class="first-use" id="first-use">'
           + '<h3>No partners yet</h3>'
-          + '<p class="first-use-lead">A partner is one API you want to mock. Describe yours, or look around with the examples first.</p>'
+          + '<p class="first-use-lead">A partner is one API you want to mock. Describe yours, import its OpenAPI document, or look around with the examples first.</p>'
           + '<div class="first-use-actions">'
           + '<button class="btn btn-primary" id="first-use-create" onclick="showBuilder(\'create\')">Create your first partner</button>'
+          + '<button class="btn btn-secondary" id="first-use-import" onclick="openImport()">Import OpenAPI</button>'
           + '<button class="btn btn-secondary" id="first-use-examples" onclick="loadExamples(this)">Load examples</button>'
           + '</div>'
           + '<p class="first-use-note" id="first-use-note"></p>'

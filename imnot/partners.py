@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -71,7 +72,7 @@ def register_partner(
 
     if not dry_run:
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest_file.write_text(yaml_text)
+        dest_file.write_text(yaml_text, encoding="utf-8")
 
     return RegisterResult(
         partner=partner,
@@ -200,6 +201,22 @@ def _carry(old: dict, new: dict, keys: set[str]) -> None:
     for key in keys:
         if key in old and key not in new:
             new[key] = old[key]
+
+
+def write_payloads(partner_dir: Path, payloads: dict[str, Any]) -> None:
+    """Make ``payloads/`` of *partner_dir* hold exactly *payloads*, one ``<datapoint>.json`` each.
+
+    Files of an earlier version go away: one with no datapoint makes `imnot validate` fail.
+    """
+    payloads_dir = partner_dir / "payloads"
+    for old in payloads_dir.glob("*.json"):
+        if old.stem not in payloads:
+            old.unlink()
+    if payloads:
+        payloads_dir.mkdir(exist_ok=True)
+    for name, payload in payloads.items():
+        text = json.dumps(payload, indent=2, ensure_ascii=False)
+        (payloads_dir / f"{name}.json").write_text(text + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

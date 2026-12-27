@@ -64,6 +64,11 @@ direction.
 - No changes to `partners/README.md` or `CLAUDE.md` unless you are the maintainer
 - Commit messages in the imperative: `fix: ...`, `feat: ...`, `chore: ...`
 
+## The pytest-imnot package
+
+`packages/pytest-imnot` only installs imnot, under a name that people who look for pytest plugins find. The plugin
+itself is `imnot/pytest_plugin.py`. To release it, change its version and push a tag such as `pytest-imnot-v1.0.1`.
+
 ## AI-assisted contributions
 
 We welcome contributions where AI tools help you write, review, or refactor code.
