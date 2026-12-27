@@ -4,7 +4,8 @@ Turns an OpenAPI 3.x or Swagger 2.0 document into a partner: ``partner.yaml`` pl
 What each operation becomes:
 
 - the OAuth token URL → ``oauth``
-- ``POST`` answering 202 with a ``GET`` on the same path plus an id → one ``polling`` datapoint
+- an operation answering 202 and the ``GET`` with its result → one ``polling`` datapoint. The ``GET`` is on the same
+  path plus an id, in the 202's ``links``, or under a name that matches; several jobs can share one
 - a list with pagination parameters imnot knows → ``paginated``
 - ``webhooks`` (or ``x-webhooks``, in 3.0) and operation ``callbacks`` → ``callback`` datapoints with no submit
 - anything else with a JSON answer → ``fetch`` (by id when the path ends in one), so a test can change the answer
@@ -53,6 +54,7 @@ _TOTAL_FIELDS = ("total", "totalCount", "total_count", "totalResults", "totalIte
 _MORE_FIELDS = ("hasMore", "has_more", "hasNext", "has_next")
 _CURSOR_FIELDS = ("nextCursor", "next_cursor", "cursor")
 _TOKEN_FIELDS = {"access_token", "token_type", "expires_in", "scope", "refresh_token"}
+_JOB_RESOURCES = {"job", "jobs", "operation", "operations", "task", "tasks"}  # one status route for every job
 _RULE_TYPES = {"string", "integer", "number", "boolean", "array", "object"}
 
 
@@ -322,11 +324,9 @@ class _Converter:
         datapoints: list[tuple[Any, dict[str, Any]]] = []  # (sort key, datapoint)
         for dp, path in self._token_datapoints(operations, used):
             datapoints.append((_route_key(path), dp))
-        for submit in operations:
-            steps = self._polling_steps(submit, operations, used)
-            if steps:
-                used.update(id(op) for op in steps)
-                datapoints.append((_route_key(steps[-1].path), self._polling(steps)))
+        for submits, checks, result in self._jobs([op for op in operations if id(op) not in used]):
+            used.update(id(op) for op in (*submits, *checks, result))
+            datapoints.append((_route_key(result.path), self._polling(submits, checks, result)))
         for op in operations:
             if id(op) not in used:
                 datapoints.append((_route_key(op.path), self._plain(op)))
@@ -436,14 +436,14 @@ class _Converter:
         summary = _line(raw.get("summary") or raw.get("description"))
         return {"name": name, **({"description": summary} if summary else {}), "pattern": pattern, **rest}
 
-    def _endpoint(self, op: _Operation, response: dict[str, Any], **first: Any) -> dict[str, Any]:
+    def _endpoint(self, op: _Operation, response: dict[str, Any]) -> dict[str, Any]:
         rules = self._rules(op) if self.validate else {}
         extra = {"validate": rules} if rules else {}
-        return {**first, "method": op.method.upper(), "path": op.path, **extra, "response": response}
+        return {"method": op.method.upper(), "path": op.path, **extra, "response": response}
 
     def _payload(self, schema: Any, example: Any) -> Any:
         """The document's example, or one made from the schema. Never null: imnot takes that for no payload."""
-        value = example if example is not _NONE and example is not None else self.sampler.sample(schema or {})
+        value = self.sampler.sample(schema or {}) if example is _NONE or example in (None, {}) else example
         return {} if value is None else value
 
     def _sample(self, op: _Operation) -> Any:
@@ -536,50 +536,103 @@ class _Converter:
         response = {"status": 200}
         return self._datapoint(name, raw, "oauth", endpoints=[{"method": "POST", "path": path, "response": response}])
 
-    def _polling_steps(self, submit: _Operation, operations: list[_Operation], used: set[int]) -> list[_Operation]:
-        """``[submit, (status check,) result]`` when *submit* starts a job, else ``[]``."""
-        if submit.method != "post" or submit.status != 202 or id(submit) in used:
-            return []
-        children = [
-            op for op in operations if id(op) not in used and op.last_param and op.path.rsplit("/", 1)[0] == submit.path
-        ]
-        result = next((op for op in children if op.method == "get" and op.schema is not None), None)
-        if result is None:
-            self.notes.append(
-                f"POST {submit.path}: answers 202, so it probably starts a job, but there is no "
-                f"GET {submit.path}/{{id}} for its result. It answers a fixed response; see 'polling' in the docs"
-            )
-            return []
-        return [submit, *(op for op in children if op.method == "head"), result]
+    def _jobs(self, operations: list[_Operation]) -> list[tuple[list[_Operation], list[_Operation], _Operation]]:
+        """``(operations that start a job, status checks, result)`` for each result the 202 answers lead to."""
+        results = [op for op in operations if op.method == "get" and op.last_param and op.schema is not None]
+        groups: dict[int, tuple[list[_Operation], list[_Operation], _Operation]] = {}
+        for submit in operations:
+            if submit.status != 202 or submit.method in ("get", "head", "options"):
+                continue
+            result = self._job_result(submit, results, operations)
+            if result is None:
+                if submit.method == "post":
+                    self.notes.append(
+                        f"POST {submit.path}: answers 202, so it probably starts a job, but no GET for its result was "
+                        "found. It answers a fixed response; see 'polling' in the docs"
+                    )
+                continue
+            route = _PARAM.sub("{}", result.path)
+            checks = [op for op in operations if op.method == "head" and _PARAM.sub("{}", op.path) == route]
+            groups.setdefault(id(result), ([], checks, result))[0].append(submit)
+        for submits, _, result in groups.values():
+            guessed = [op.path for op in submits if _PARAM.sub("{}", op.path) != _PARAM.sub("{}", _parent(result.path))]
+            if guessed:
+                self.notes.append(f"GET {result.path}: taken for the result of {', '.join(guessed)}. Check it")
+        return list(groups.values())
 
-    def _polling(self, steps: list[_Operation]) -> dict[str, Any]:
-        submit, *middle, result = steps
-        response: dict[str, Any] = {"status": 202, "generates_id": True}
-        headers = self.doc.mapping(
-            self.doc.mapping(self.doc.mapping(submit.raw.get("responses")).get("202")).get("headers")
-        )
-        location = next((h for h in headers if h.lower() == "location"), None)
-        body = self._sample(submit) if submit.schema is not None else None
-        id_field = (
-            next((f for f in body if f.lower() in ("id", "jobid", "job_id") or f == result.last_param), None)
-            if isinstance(body, dict)
-            else None
-        )
-        if id_field and not location:
-            response["id_body_field"] = id_field
-        else:
-            response |= {"id_header": location or "Location", "id_header_value": f"{submit.path}/{{id}}"}
-        endpoints = [self._endpoint(submit, response, step=1)]
-        for step, op in enumerate(middle, 2):
+    def _job_result(
+        self, submit: _Operation, results: list[_Operation], operations: list[_Operation]
+    ) -> _Operation | None:
+        """The ``GET`` that answers the result of the job *submit* starts, if the document lets us tell."""
+        for link in self.doc.mapping(self._accepted(submit).get("links")).values():
+            target = self.doc.mapping(link).get("operationId")
+            linked = next((op for op in results if target and op.raw.get("operationId") == target), None)
+            if linked and _params(_parent(linked.path)) <= _params(submit.path):
+                return linked
+        shape = _PARAM.sub("{}", submit.path)
+        child = next((op for op in results if _PARAM.sub("{}", _parent(op.path)) == shape), None)
+        if child or submit.last_param:
+            return child
+
+        # No path says it: /hotels/{h}/notesMassUpdate and /hotels/{h}/massUpdate/{id}, or /exports and /jobs/{id}
+        name = _slug(submit.path.rsplit("/", 1)[-1])
+        created = {op.path for op in operations if op.method == "post" and op.status != 202}
+        same_name, shared = [], []
+        for op in results:
+            collection = _parent(op.path)
+            folder, _, last = collection.rpartition("/")
+            if collection in created or not f"{submit.path}/".startswith(f"{folder}/") or "{" in last:
+                continue
+            if f"-{name}".endswith(f"-{_slug(last)}"):
+                same_name.append(op)
+            elif last.lower() in _JOB_RESOURCES and self._location(submit):
+                shared.append(op)
+        if same_name:
+            return max(same_name, key=lambda op: len(op.path))
+        return shared[0] if len(shared) == 1 else None
+
+    def _accepted(self, submit: _Operation) -> dict[str, Any]:
+        return self.doc.mapping(self.doc.mapping(submit.raw.get("responses")).get("202"))
+
+    def _location(self, submit: _Operation) -> str | None:
+        """The ``Location`` header of the 202, as the document spells it."""
+        headers = self.doc.mapping(self._accepted(submit).get("headers"))
+        return next((h for h in headers if h.lower() == "location"), None)
+
+    def _polling(self, submits: list[_Operation], checks: list[_Operation], result: _Operation) -> dict[str, Any]:
+        def renamed(path: str) -> str:  # imnot's polling calls the job {id}, so nothing else can have that name
+            return path.replace("{id}", "{parent_id}")
+
+        endpoints = []
+        for submit in submits:
+            # The parameters before the id, by the names the operation that starts the job gives them.
+            parent = _parent(result.path)
+            if _PARAM.sub("{}", parent) == _PARAM.sub("{}", submit.path):
+                parent = submit.path
+            location = self._location(submit)
+            body = self._sample(submit) if submit.schema is not None else None
+            names = ("id", "jobid", "job_id", str(result.last_param).lower())
+            id_field = next((f for f in body if f.lower() in names), None) if isinstance(body, dict) else None
+            response: dict[str, Any] = {"status": 202, "generates_id": True}
+            if id_field and not location:
+                response["id_body_field"] = id_field
+            else:
+                response |= {"id_header": location or "Location", "id_header_value": f"{renamed(parent)}/{{id}}"}
+            endpoints.append(self._endpoint(submit, response))
+        for op in checks:
             answer: dict[str, Any] = {"status": op.status}
             if op.status != 200 and "200" in self.doc.mapping(op.raw.get("responses")):
                 answer["pending"] = {"times": 1, "status": 200}
-            endpoints.append(self._endpoint(op, answer, step=step))
-        endpoints.append(self._endpoint(result, {"status": result.status, "returns_payload": True}, step=len(steps)))
-        for endpoint in endpoints[1:]:
-            endpoint["path"] = f"{submit.path}/{{id}}"  # the name imnot's polling uses
-        self.payloads[submit.name] = self._sample(result)
-        return self._datapoint(submit.name, submit.raw, "polling", endpoints=endpoints)
+            endpoints.append(self._endpoint(op, answer))
+        endpoints.append(self._endpoint(result, {"status": result.status, "returns_payload": True}))
+        for endpoint in endpoints[: len(submits)]:
+            endpoint["path"] = renamed(endpoint["path"])
+        for endpoint in endpoints[len(submits) :]:
+            endpoint["path"] = f"{renamed(_parent(result.path))}/{{id}}"
+        main = submits[0] if len(submits) == 1 else result
+        self.payloads[main.name] = self._sample(result)
+        steps = [{"step": step, **endpoint} for step, endpoint in enumerate(endpoints, 1)]
+        return self._datapoint(main.name, main.raw, "polling", endpoints=steps)
 
     def _webhooks(self) -> list[dict[str, Any]]:
         found = [
@@ -704,6 +757,14 @@ def _clean_path(path: str) -> str:
         return f"{{{name}}}"
 
     return _PARAM.sub(rename, path).rstrip("/") or "/"
+
+
+def _parent(path: str) -> str:
+    return path.rsplit("/", 1)[0]
+
+
+def _params(path: str) -> set[str]:
+    return set(_PARAM.findall(path))
 
 
 def _route_key(path: str) -> list[tuple[bool, str]]:

@@ -150,6 +150,7 @@ _UNMANAGED_RESPONSE_KEYS = {
     "callback_retries",
 }
 _UNMANAGED_RESPONSE_KEYS_BY_PATTERN = {"polling": {"body"}}  # the form only edits a static body
+_SUBMIT_KEYS = {"generates_id", "id_header", "id_header_value", "id_body_field"}  # the form has them in step 1 only
 
 
 def merge_unmanaged_fields(old_yaml: str, new_yaml: str) -> str:
@@ -189,6 +190,9 @@ def merge_unmanaged_fields(old_yaml: str, new_yaml: str) -> str:
                 # Only keys the (possibly changed) pattern accepts, or a pattern switch in the form
                 # would carry e.g. static `headers` into a fetch response and fail strict validation.
                 _carry(old_resp, new_resp, keys & _RESPONSE_KEYS.get(pattern, set()))
+                same_route = [old_ep.get(k) for k in ("method", "path")] == [new_ep.get(k) for k in ("method", "path")]
+                if pattern == "polling" and i > 0 and same_route:  # another submit of the same job result
+                    _carry(old_resp, new_resp, _SUBMIT_KEYS)
     return yaml.safe_dump(new, sort_keys=False, allow_unicode=True)
 
 

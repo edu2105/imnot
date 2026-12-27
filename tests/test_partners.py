@@ -375,3 +375,24 @@ datapoints:
 """
     one_endpoint = two_endpoints.split("      - {method: POST")[0]
     assert dropped_fields(two_endpoints, one_endpoint) == ["datapoints[charges].endpoints[POST /m/charges]"]
+
+
+def test_merge_keeps_every_operation_that_starts_a_job():
+    """The Builder form writes generates_id in step 1 only; a second submit must survive a save."""
+    from imnot.partners import merge_unmanaged_fields
+
+    def polling(*steps):
+        endpoints = [{"step": n, "method": m, "path": p, "response": r} for n, (m, p, r) in enumerate(steps, 1)]
+        return yaml.safe_dump(
+            {"partner": "p", "datapoints": [{"name": "d", "pattern": "polling", "endpoints": endpoints}]}
+        )
+
+    job = {"status": 202, "generates_id": True, "id_header": "Location", "id_header_value": "/u/{id}"}
+    result = ("GET", "/u/{id}", {"status": 200, "returns_payload": True})
+    old = polling(("POST", "/a", job), ("POST", "/b", job), result)
+
+    def merged(new):
+        return [e["response"] for e in yaml.safe_load(merge_unmanaged_fields(old, new))["datapoints"][0]["endpoints"]]
+
+    assert merged(polling(("POST", "/a", job), ("POST", "/b", {"status": 202}), result)) == [job, job, result[2]]
+    assert merged(polling(("POST", "/a", job), result)) == [job, result[2]]  # step 2 removed in the form

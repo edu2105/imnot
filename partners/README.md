@@ -326,6 +326,25 @@ response:
 `{id}` in `id_header_value` is replaced with the generated UUID at request time, and the other path
 parameters with the ones of the request (`/hotels/{hotelId}/jobs/{id}`).
 
+Several operations can start jobs that share one status route. Give each its own step with `generates_id: true`,
+in the same datapoint; they share its payload:
+
+```yaml
+endpoints:
+  - step: 1
+    method: POST
+    path: /partner/hotels/{hotelId}/notes-update
+    response: {status: 202, generates_id: true, id_header: Location, id_header_value: "/partner/hotels/{hotelId}/updates/{id}"}
+  - step: 2
+    method: POST
+    path: /partner/hotels/{hotelId}/rates-update
+    response: {status: 202, generates_id: true, id_header: Location, id_header_value: "/partner/hotels/{hotelId}/updates/{id}"}
+  - step: 3
+    method: GET
+    path: /partner/hotels/{hotelId}/updates/{id}
+    response: {status: 200, returns_payload: true}
+```
+
 **Body delivery** — UUID returned as a JSON field in the response body:
 
 ```yaml
