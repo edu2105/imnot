@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.12.0] - 2026-12-27
+
+### Added
+
+- `imnot import openapi` creates a partner from an OpenAPI 3 or Swagger 2 document ([ec09c1a](https://github.com/edu2105/imnot/commit/ec09c1a9ff213117daa45ceac2fd43c3b0760b56))
+
+### Documentation
+
+- Say what imnot is useful for beyond missing partner access ([c3538fb](https://github.com/edu2105/imnot/commit/c3538fb2b6d0abc8ba6e96f6a019dc8d719ce088))
+
+### Fixed
+
+- Polling fills every path parameter in `id_header_value`, not only `{id}` ([3a1f8f0](https://github.com/edu2105/imnot/commit/3a1f8f0a0666dfd06689c6b67a897bc666f1cfcc))
+- `static` answers with `204` or `304` no longer send a body, which made the server log an error ([03c2b24](https://github.com/edu2105/imnot/commit/03c2b2420c124dfa32c937e6ae4201b30253a169))
+
 ## [1.11.0] - 2026-12-27
 
 ### Added
