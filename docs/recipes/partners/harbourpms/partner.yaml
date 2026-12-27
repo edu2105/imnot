@@ -31,3 +31,27 @@ datapoints:
       retries:
         attempts: 3
         backoff_seconds: 0
+
+# Invented reservations: a new one for each test, the same in the webhook and in the API.
+entities:
+  reservation:
+    values:
+      id: "R-{{digits(8)}}"
+      guest: "{{first_name}} {{last_name}}"
+      hotel: "{{choice(LIS01, OPO02)}}"
+      nights: "{{int(1, 7)}}"
+      check_in: "{{today(+10d)}}"
+      check_out: "{{date(check_in, nights)}}"
+      status: CONFIRMED
+    payloads:                                # by datapoint
+      reservation-created: {reservationId: "{{id}}"}
+      reservation:
+        id: "{{id}}"
+        hotel: "{{hotel}}"
+        guest: "{{guest}}"
+        checkIn: "{{check_in}}"
+        checkOut: "{{check_out}}"
+        status: "{{status}}"
+    variants:
+      cancelled: {status: CANCELLED}
+      long_stay: {nights: 30}

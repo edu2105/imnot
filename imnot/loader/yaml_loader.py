@@ -19,6 +19,7 @@ from typing import Any
 
 import yaml
 
+from imnot.engine.entities import Entity, parse_entities
 from imnot.engine.rate_rules import RateRule, cost_problem, parse_rules
 from imnot.engine.signing import signature_problem
 
@@ -50,7 +51,7 @@ _VALID_RULE_TYPES = {"string", "integer", "number", "boolean", "array", "object"
 # Keys the loader and the pattern handlers actually read. Anything else is almost always a typo
 # (``respose:``, ``vaildate:``) that would otherwise be ignored silently. Unknown keys are a
 # warning when the server loads partners and an error in ``imnot validate`` / ``generate``.
-_PARTNER_KEYS = {"partner", "description", "datapoints", "rate_limits"}
+_PARTNER_KEYS = {"partner", "description", "datapoints", "rate_limits", "entities"}
 _DATAPOINT_KEYS = {"name", "description", "pattern", "endpoints", "pagination", "webhook"}
 _WEBHOOK_KEYS = {"url", "method", "headers", "signature", "retries"}
 _ENDPOINT_KEYS = {
@@ -146,6 +147,7 @@ class PartnerDef:
     # Global payloads seeded from partners/<partner>/payloads/<datapoint>.json, keyed by datapoint name.
     seed_payloads: dict[str, Any] = field(default_factory=dict)
     rate_limits: list[Any] | None = None  # raw rate_limits block: rules shared by every endpoint
+    entities: dict[str, Entity] = field(default_factory=dict)  # generated data, see engine/entities.py
 
 
 # Patterns whose responses come from an uploaded payload, so they get admin payload routes; oauth and
@@ -590,6 +592,10 @@ def _parse_partner(raw: Any, source_path: Path, strict: bool = False) -> Partner
             missing = sorted(set(rule.only) - endpoints)
             if missing:
                 raise ValueError(f"Partner '{partner}': rate limit '{rule.name}': 'only' names no endpoint: {missing}")
+    entities: dict[str, Entity] = {}
+    if raw.get("entities") is not None:
+        takes_payload = {dp.name: dp.pattern == "paginated" for dp in datapoints if dp.pattern in PAYLOAD_PATTERNS}
+        entities = parse_entities(raw["entities"], f"Partner '{partner}'", takes_payload)
     if strict and warns:
         raise ValueError("; ".join(warns))
 
@@ -600,6 +606,7 @@ def _parse_partner(raw: Any, source_path: Path, strict: bool = False) -> Partner
         source_path=source_path,
         warnings=warns,
         rate_limits=rate_limits,
+        entities=entities,
     )
 
 

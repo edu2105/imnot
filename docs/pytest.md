@@ -82,6 +82,7 @@ A fresh session, so tests do not see each other's payloads or requests, even in 
 | `imnot_session.set_payload(partner, datapoint, data)` | This test's payload. Call it once per datapoint the test touches |
 | `imnot_session.use_global(partner, datapoint)` | Copy the global payload (or the `payloads/` file) into this session |
 | `imnot_session.requests(partner=None, datapoint=None, method=None, limit=50)` | What was sent in this session, newest first |
+| `imnot_session.create(partner, entity, variant=None, seed=None, **values)` | Make up a reservation, a rate… and put it in every payload that mentions it. Read it like a dict, change it with `.update(variant, **values)`. See [Generated data](../partners/README.md#generated-data-entities) |
 | `imnot_session.fire_webhook(partner, datapoint, url=None, payload=None, request_id=None)` | Send the webhook with this session's payload |
 | `imnot_session.assert_within_rate_limits(partner=None)` | Fail if this test's requests went over a [rate limit](../partners/README.md#rate-limiting), saying which, by how much and when |
 | `imnot_session.rate_limits(partner=None)` | The report behind it |

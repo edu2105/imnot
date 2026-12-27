@@ -15,8 +15,10 @@ It only wraps existing endpoints (see docs/admin-api.md); the pytest fixtures in
 
 from __future__ import annotations
 
+import functools
 import json
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -27,6 +29,32 @@ FIRE_TIMEOUT = 300.0  # a webhook is answered after its last attempt, waits betw
 
 class ImnotError(Exception):
     """The imnot server could not be reached, or answered an admin call with an error."""
+
+
+class ImnotEntity(Mapping):
+    """Something generated from ``entities:`` in the YAML. Read its values like a dict: ``reservation["id"]``."""
+
+    def __init__(self, create: Any, values: dict[str, Any], variant: str | None, item: dict[str, Any]) -> None:
+        self._create, self._given, self.variant = create, values, variant
+        self.seed: str = item["seed"]
+        self.fields: dict[str, Any] = item["values"]
+        self.payloads: dict[str, Any] = item["payloads"]
+
+    def __getitem__(self, name: str) -> Any:
+        return self.fields[name]
+
+    def __iter__(self) -> Any:
+        return iter(self.fields)
+
+    def __len__(self) -> int:
+        return len(self.fields)
+
+    def __repr__(self) -> str:
+        return f"ImnotEntity(seed={self.seed!r}, {self.fields!r})"  # in a failed test, how to get it again
+
+    def update(self, variant: str | None = None, **values: Any) -> ImnotEntity:
+        """The same entity, changed: by *variant* (default: the one it has) or by *values*. The mock answers with it."""
+        return self._create(variant=variant or self.variant, seed=self.seed, **{**self._given, **values})
 
 
 class ImnotClient:
@@ -79,6 +107,30 @@ class ImnotClient:
     def get_payload(self, partner: str, datapoint: str) -> Any:
         """The current global payload of a datapoint (an uploaded one, or its ``payloads/`` file)."""
         return self._call("GET", f"/imnot/admin/{partner}/{datapoint}/payload").json()["payload"]
+
+    def create(
+        self,
+        partner: str,
+        entity: str,
+        variant: str | None = None,
+        *,
+        seed: str | int | None = None,
+        session: str | None = None,
+        **values: Any,
+    ) -> ImnotEntity:
+        """Generate an entity of the partner's ``entities:`` and put it in the payloads it belongs to.
+
+        *values* replace the generated ones. The same *seed* gives the same entity.
+        """
+        body = {"variant": variant, "seed": seed, "values": values}
+        response = self._call(
+            "POST",
+            f"/imnot/admin/partners/{partner}/entities/{entity}",
+            json={k: v for k, v in body.items() if v is not None},
+            headers={SESSION_HEADER: session} if session else {},
+        )
+        again = functools.partial(self.create, partner, entity, session=session)
+        return ImnotEntity(again, values, variant, response.json()["items"][0])
 
     def fire_webhook(
         self,
@@ -198,6 +250,12 @@ class ImnotSession:
     def use_global(self, partner: str, datapoint: str) -> None:
         """Copy the datapoint's global payload (or its ``payloads/`` file) into this session."""
         self.set_payload(partner, datapoint, self.client.get_payload(partner, datapoint))
+
+    def create(
+        self, partner: str, entity: str, variant: str | None = None, *, seed: str | int | None = None, **values: Any
+    ) -> ImnotEntity:
+        """Generate an entity in this session (see ``ImnotClient.create``)."""
+        return self.client.create(partner, entity, variant, seed=seed, session=self.id, **values)
 
     def fire_webhook(
         self,

@@ -138,7 +138,7 @@ def _diff_keys(old: dict, new: dict, where: str, out: list[str], skip: set[str] 
 # merge_from, these are carried over from the current file (see merge_unmanaged_fields).
 # Everything else is the form's to decide, so a field the user removed in the form stays removed.
 _UNMANAGED_DATAPOINT_KEYS = {"description", "webhook"}
-_UNMANAGED_PARTNER_KEYS = {"rate_limits"}
+_UNMANAGED_PARTNER_KEYS = {"rate_limits", "entities"}
 _UNMANAGED_ENDPOINT_KEYS = {"validate", "delay_ms", "fail", "rate_limit_cost"}
 _UNMANAGED_RESPONSE_KEYS = {
     "headers",

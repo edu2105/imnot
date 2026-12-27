@@ -43,6 +43,8 @@ datapoints:                 # list of one or more datapoints (see below)
 | `partner` | Yes | Used in admin URLs: `/imnot/admin/{partner}/...`; must match `^[a-zA-Z0-9_-]{1,64}$` |
 | `description` | No | Shown in `GET /imnot/admin/partners` |
 | `datapoints` | Yes | At least one required |
+| `rate_limits` | No | Limits shared by all the partner's endpoints, see [Rate limiting](#rate-limiting) |
+| `entities` | No | Invented data for the payloads, see [Generated data](#generated-data-entities) |
 
 ---
 
@@ -1187,6 +1189,77 @@ headers and in `error:` you can use `{{limit}}`, `{{remaining}}`, `{{used}}`, `{
 
 ---
 
+## Generated data (`entities:`)
+
+Invented data that agrees with itself: one call makes up a reservation and puts it in every payload that mentions
+it, so the webhook, the detail and the list all have the same id and dates. It works for anything: rates, guests,
+availability.
+
+```yaml
+partner: harbourpms
+datapoints: [...]          # reservation-created (callback), reservation (fetch), reservations (paginated)
+
+entities:
+  reservation:
+    values:                                    # generated from top to bottom
+      id: "R-{{digits(8)}}"
+      guest: "{{first_name}} {{last_name}}"
+      nights: "{{int(1, 7)}}"
+      check_in: "{{today(+10d)}}"
+      check_out: "{{date(check_in, nights)}}"  # uses the values above it
+      status: CONFIRMED
+    payloads:                                  # by datapoint
+      reservation-created: {reservationId: "{{id}}"}
+      reservation: {id: "{{id}}", guest: "{{guest}}", stay: {from: "{{check_in}}", to: "{{check_out}}"}}
+      reservations: {id: "{{id}}", status: "{{status}}"}
+    variants:                                  # optional: what changes in each one
+      cancelled: {status: CANCELLED}
+      long_stay: {nights: 30}
+```
+
+```python
+booking = imnot_session.create("harbourpms", "reservation", guest="Ana Silva")   # give any value yourself
+imnot_session.fire_webhook("harbourpms", "reservation-created", my_webhook_url)
+assert my_service.saved_ids() == [booking["id"]]
+
+booking.update("cancelled")                    # the same reservation, now cancelled
+```
+
+Or over HTTP, `POST /imnot/admin/partners/harbourpms/entities/reservation`, with an optional body and
+`X-Imnot-Session` (without it, the payloads are the global ones):
+
+| Body field | Description |
+|------------|-------------|
+| `variant` | One of the entity's `variants` |
+| `values` | Values to use instead of the generated ones |
+| `seed` | The same seed makes the same entity. It comes back in the answer (and in the `repr` of the Python object), to reproduce a failure. Dates made with `today` and `now` still follow the calendar |
+| `count` | How many to make, up to 1000 |
+
+The answer has `items`, each with its `seed`, `values` and `payloads`.
+
+**Where each payload goes.** A datapoint with `payload_by` gets it under the entity's `key` (its first value, unless
+you set `key: <value name>`). A `paginated` one gets it as one more item of the list, in the place of the item with
+the same key if there is one. Any other datapoint keeps only the last one.
+
+**Generators**
+
+| Write | Get |
+|-------|-----|
+| `{{uuid}}` | A UUID |
+| `{{digits(8)}}`, `{{letters(4)}}` | Random digits, as text, or capital letters |
+| `{{int(1, 7)}}`, `{{decimal(80, 250)}}` | A number between the two; `decimal` has two decimals |
+| `{{choice(LIS01, OPO02)}}` | One of them, as text |
+| `{{multiply(rate, nights)}}` | The product of two values |
+| `{{first_name}}`, `{{last_name}}`, `{{email}}` | An invented person. Emails are `@example.com`, which nobody receives |
+| `{{today}}`, `{{today(+10d)}}` | A date (UTC) |
+| `{{now}}`, `{{now(-2h)}}` | A date and time, `2027-01-31T10:00:00Z` |
+| `{{date(check_in, nights)}}`, `{{date(check_in, +2w)}}` | Another date plus some days, or an offset in `m`, `h`, `d` or `w` |
+
+Alone in a string, a placeholder keeps its type (`"{{nights}}"` → `3`). Payloads can also use the placeholders of
+[response templating](#response-templating) and webhooks, such as `{{request_id}}`; those are filled in when it is sent.
+
+---
+
 ## Payload files
 
 For the patterns that serve a payload (`fetch`, `polling`, `callback`, `paginated`), you can keep the
@@ -1267,6 +1340,7 @@ Run `imnot validate` to check all of this automatically. Unknown keys (usually t
 - [ ] No endpoint in this file shares `method` + `path` with an endpoint in any other partner file — imnot enforces this at startup and will refuse to start if a conflict is detected
 - [ ] If `validate:` is declared on an endpoint, only `body`, `query`, and `headers` are valid top-level keys — unknown keys raise an error at startup
 - [ ] Field rules under `validate:` use only recognized attributes: `required`, `type`, `allowed`, `pattern`, `min`, `max` — unknown attributes raise an error at startup
+- [ ] Every `entities:` payload names a datapoint that takes payloads, and uses only names in its `values`
 - [ ] Every rate limit rule has `limit` and `per` (or `requests_per_minute` alone); one shared by several endpoints goes in the partner's `rate_limits:`
 - [ ] Every `path` starts with `/`, every `method` is a standard HTTP verb and every `status` is an integer between 100 and 599
 - [ ] After saving, call `POST /imnot/admin/reload` or restart the server to pick up changes

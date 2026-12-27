@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 import math
 import re
 import shutil
 import time
+import uuid
 from importlib.metadata import version as _pkg_version
 from importlib.resources import files as _res_files
 from pathlib import Path
@@ -33,6 +35,7 @@ from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from imnot.config import UIConfig
+from imnot.engine.entities import generate, merge_payload
 from imnot.engine.faults import with_faults
 from imnot.engine.metrics import get_metrics
 from imnot.engine.patterns.async_ import make_async_handlers
@@ -68,6 +71,7 @@ from imnot.partners import (
 from imnot.postman import build_postman_collection
 
 _cli_logger = logging.getLogger("imnot.cli")
+MAX_ENTITIES_PER_CALL = 1000
 _SESSION_ID = re.compile(rf"^{SESSION_ID_PATTERN}$")
 _http_logger = logging.getLogger("imnot.http")
 logger = _cli_logger  # startup / registration events go to the CLI stream
@@ -764,6 +768,67 @@ def _register_infra_routes(
             return JSONResponse(status_code=422, content={"detail": f"partner.yaml is not valid YAML: {exc}"})
         return JSONResponse(raw)
 
+    async def create_entity(partner_name: str, entity_name: str, request: Request) -> JSONResponse:
+        """Generate entities (``entities:`` in the YAML) and put them in their datapoints' payloads.
+
+        Optional JSON body: ``{variant, values, seed, count}``. With ``X-Imnot-Session`` the payloads are that
+        session's, otherwise the global ones.
+        """
+
+        def error(status: int, detail: str) -> JSONResponse:
+            return JSONResponse(status_code=status, content={"detail": detail})
+
+        partner = next((p for p in partners if p.partner == partner_name), None)
+        if partner is None:
+            return error(404, f"Partner '{partner_name}' not found.")
+        entity = partner.entities.get(entity_name)
+        if entity is None:
+            return error(404, f"'{partner_name}' has no entity '{entity_name}'. It has: {sorted(partner.entities)}")
+        raw = await request.body()
+        try:
+            body = json.loads(raw) if raw.strip() else {}
+        except (ValueError, RecursionError):
+            return error(400, "Invalid JSON body")
+        known = {"variant", "values", "seed", "count"}
+        if not isinstance(body, dict) or set(body) - known:
+            return error(400, f"The body must be a JSON object with keys {sorted(known)}, all optional")
+        count, seed = body.get("count", 1), body.get("seed")
+        values, variant = body.get("values") or {}, body.get("variant")
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= MAX_ENTITIES_PER_CALL:
+            return error(422, f"'count' must be an integer from 1 to {MAX_ENTITIES_PER_CALL}")
+        if not isinstance(values, dict) or not isinstance(variant, str | None):
+            return error(422, "'values' must be an object and 'variant' a string")
+        if isinstance(seed, bool) or not isinstance(seed, str | int | None):
+            return error(422, "'seed' must be a string or an integer")
+        session_id = request.headers.get("X-Imnot-Session") or None
+        if session_id is not None and not _SESSION_ID.match(session_id):
+            return error(400, "Session id must be 1-128 letters, digits, '.', '_', ':' or '-'")
+
+        base = uuid.uuid4().hex[:12] if seed is None else str(seed)
+        seeds = [base] if count == 1 else [f"{base}-{i}" for i in range(1, count + 1)]
+        try:
+            items = [generate(entity, s, values, variant) for s in seeds]
+        except ValueError as exc:
+            return error(422, str(exc))
+        for dp in (dp for dp in partner.datapoints if dp.name in entity.payloads):
+            payload = store.resolve_payload(partner_name, dp.name, session_id)
+            payload_by = any(ep.response.get("payload_by") for ep in dp.endpoints)
+            for item in items:
+                payload = merge_payload(entity, dp.name, payload_by, dp.pattern == "paginated", payload, item)
+            if session_id is None:
+                store.store_global_payload(partner_name, dp.name, payload)
+            else:
+                store.store_session_payload(partner_name, dp.name, payload, session_id=session_id)
+        return JSONResponse(
+            status_code=201,
+            content={
+                "partner": partner_name,
+                "entity": entity_name,
+                "session_id": session_id,
+                "items": [{"seed": i.seed, "values": i.values, "payloads": i.payloads} for i in items],
+            },
+        )
+
     async def list_partners() -> JSONResponse:
         def _serialize_dp(dp: DatapointDef) -> dict:
             callback_delay: int | None = None
@@ -1218,6 +1283,7 @@ def _register_infra_routes(
     app.add_api_route("/imnot/admin/partners/examples", load_examples_handler, methods=["POST"])
     app.add_api_route("/imnot/admin/partners/{partner_name}", get_partner, methods=["GET"])
     app.add_api_route("/imnot/admin/partners/{partner_name}", delete_partner, methods=["DELETE"])
+    app.add_api_route("/imnot/admin/partners/{partner_name}/entities/{entity_name}", create_entity, methods=["POST"])
     app.add_api_route("/imnot/admin/reload", reload_partners, methods=["POST"])
     app.add_api_route("/imnot/admin/postman", postman_collection, methods=["GET"])
     logger.debug("Registered infra routes")
