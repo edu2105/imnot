@@ -6,7 +6,7 @@
 
 **A stand-in for the third-party APIs your code depends on. For development, and for every kind of test.**
 
-imnot runs a mock of the partner's API that behaves like the real one, including the parts that are hard to fake: webhooks, polling jobs, OAuth tokens, paginated lists, rate limits and failures on purpose. You describe the API in one YAML file, or [import its OpenAPI document](https://github.com/edu2105/imnot/blob/main/docs/openapi.md). Your code only needs another base URL.
+imnot runs a mock of the partner's API that behaves like the real one, including the parts that are hard to fake: webhooks, polling jobs, OAuth tokens, paginated lists, rate limits and failures on purpose. You describe the API in one YAML file, or [import its OpenAPI document](https://github.com/edu2105/imnot/blob/main/docs/openapi.md). Your code only needs another base URL, in any language.
 
 | Use it for | What you get |
 |------------|--------------|
@@ -186,6 +186,7 @@ With no `IMNOT_ADMIN_KEY` set (the default), the UI and the whole admin API are 
 | Recipes: webhooks, invented reservations, rate limits, async export, OAuth + pagination, failures | [docs/recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) |
 | The six patterns (`oauth`, `static`, `fetch`, `polling`, `callback`, `paginated`) | [docs/patterns.md](https://github.com/edu2105/imnot/blob/main/docs/patterns.md) |
 | pytest fixtures & Python client | [docs/pytest.md](https://github.com/edu2105/imnot/blob/main/docs/pytest.md) |
+| Node, Java and other languages | [docs/other-languages.md](https://github.com/edu2105/imnot/blob/main/docs/other-languages.md) |
 | Running in CI (GitHub Actions, testcontainers) | [docs/ci.md](https://github.com/edu2105/imnot/blob/main/docs/ci.md) |
 | Generated data (`entities:`) | [partners/README.md#generated-data-entities](https://github.com/edu2105/imnot/blob/main/partners/README.md#generated-data-entities) |
 | Rate limits, enforced or checked | [partners/README.md#rate-limiting](https://github.com/edu2105/imnot/blob/main/partners/README.md#rate-limiting) |

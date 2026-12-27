@@ -112,7 +112,7 @@ def test_cancelled_reservation(imnot_session):
 pip install pytest && pytest
 ```
 
-More in [pytest.md](pytest.md). For other languages, or to run imnot in CI, see [ci.md](ci.md).
+More in [pytest.md](pytest.md). For other languages, see [other-languages.md](other-languages.md); to run imnot in CI, [ci.md](ci.md).
 
 ## Where to go next
 
