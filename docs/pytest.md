@@ -63,6 +63,9 @@ asks for it, so runs that do not use it pay nothing.
 | `imnot.session(session_id=None)` | A new session (what `imnot_session` gives you) |
 | `imnot.fire_webhook(partner, datapoint, url=None, payload=None, request_id=None)` | Send a `callback` datapoint's webhook now; returns what your service answered ([details](../partners/README.md#a-webhook-with-no-submit)) |
 | `imnot.reset_faults()` | Reset every `fail.first_n` counter, for all tests |
+| `imnot.rate_limits(partner=None, session=None)` | The [rate limit report](../partners/README.md#did-my-code-stay-within-the-limit) |
+| `imnot.assert_within_rate_limits(partner=None, session=None)` | Fail if a limit was exceeded, or if nothing was counted |
+| `imnot.reset_rate_limits(session=None)` | Start every rate limit again |
 | `imnot.health()` | `GET /healthz` |
 
 ### `imnot_session` (one per test)
@@ -80,6 +83,8 @@ A fresh session, so tests do not see each other's payloads or requests, even in 
 | `imnot_session.use_global(partner, datapoint)` | Copy the global payload (or the `payloads/` file) into this session |
 | `imnot_session.requests(partner=None, datapoint=None, method=None, limit=50)` | What was sent in this session, newest first |
 | `imnot_session.fire_webhook(partner, datapoint, url=None, payload=None, request_id=None)` | Send the webhook with this session's payload |
+| `imnot_session.assert_within_rate_limits(partner=None)` | Fail if this test's requests went over a [rate limit](../partners/README.md#rate-limiting), saying which, by how much and when |
+| `imnot_session.rate_limits(partner=None)` | The report behind it |
 
 Each entry of `requests()` is the one of [`GET /imnot/admin/requests`](admin-api.md#request-journal)
 (`method`, `path`, `query`, `headers`, `body`, `status`, `partner`, `datapoint`…) plus `json`: the body
@@ -92,10 +97,9 @@ parsed as JSON, or `None` if it is empty or not JSON.
   [`payloads/` file](../partners/README.md#payload-files). Either call
   `imnot_session.use_global(partner, datapoint)` for those, or call them outside the session.
   `oauth` and `static` datapoints have no payload and work in or out of a session.
-- **Some state is shared by the whole run.** `rate_limit` buckets are per endpoint, not per session:
-  two tests that both expect a `429` can affect each other. `imnot.reset_faults()` resets the
-  counters of every session. A new session already starts its `fail.first_n` counters at zero, so
-  `imnot_session` rarely needs it.
+- **Counters are per session.** `rate_limit` and `fail.first_n` start from zero in each test that uses
+  `imnot_session`. Requests outside a session share theirs: `imnot.reset_rate_limits()` and
+  `imnot.reset_faults()` start them again.
 - **A broken `partner.yaml` fails the run**, with the validator's message. That is `--strict`: a mock
   that silently did not load would show up as confusing `404`s instead.
 - **Your shell's `IMNOT_*` variables are not passed to the server** the plugin starts. An `imnot.toml`
@@ -127,6 +131,7 @@ also the way to use a server running in Docker in CI ([ci.md](ci.md)).
   def clean_imnot(imnot):
       imnot.clear_requests()
       imnot.reset_faults()
+      imnot.reset_rate_limits()
   ```
 
 ## Turning it off

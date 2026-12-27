@@ -132,6 +132,35 @@ class ImnotClient:
                 entry["json"] = None
         return entries
 
+    def rate_limits(self, partner: str | None = None, *, session: str | None = None) -> list[dict[str, Any]]:
+        """How close the requests came to every ``rate_limit``: ``GET /imnot/admin/rate-limits``."""
+        params = {k: v for k, v in {"partner": partner, "session": session}.items() if v is not None}
+        return self._call("GET", "/imnot/admin/rate-limits", params=params).json()
+
+    def assert_within_rate_limits(self, partner: str | None = None, *, session: str | None = None) -> None:
+        """Fail (AssertionError) if any rate limit was exceeded, or if no request was counted against one."""
+        report = self.rate_limits(partner, session=session)
+        if not report:
+            raise AssertionError(
+                "imnot: no request was counted against a rate limit, so there is nothing to check. "
+                "Does the partner have a rate_limit: or rate_limits: block, and did your code call it?"
+            )
+        problems = []
+        for entry in (e for e in report if e["exceeded"]):
+            by = ", ".join(f"{k}={v}" for k, v in entry["by"].items())
+            first = entry["exceeded_by"][0]
+            problems.append(
+                f"- {entry['partner']} '{entry['rule']}' ({entry['description']}{'; ' + by if by else ''}): "
+                f"{entry['exceeded']} of {entry['requests']} requests over the limit; peak {entry['peak']} of "
+                f"{entry['limit']} at {entry['peak_at']}; first: {first['request']} at {first['at']}"
+            )
+        if problems:
+            raise AssertionError("imnot: rate limit exceeded\n" + "\n".join(problems))
+
+    def reset_rate_limits(self, session: str | None = None) -> None:
+        """Start every rate limit again, or only one session's."""
+        self._call("DELETE", "/imnot/admin/rate-limits", params={"session": session} if session else {})
+
     def clear_requests(self, session: str | None = None) -> int:
         """Clear the journal, or only one session's entries. Returns how many were deleted."""
         params = {"session": session} if session else {}
@@ -194,6 +223,14 @@ class ImnotSession:
     ) -> list[dict[str, Any]]:
         """This session's journal entries, newest first (see ``ImnotClient.requests``)."""
         return self.client.requests(partner, datapoint, session=self.id, method=method, limit=limit)
+
+    def rate_limits(self, partner: str | None = None) -> list[dict[str, Any]]:
+        """This session's requests against every ``rate_limit`` (see ``ImnotClient.rate_limits``)."""
+        return self.client.rate_limits(partner, session=self.id)
+
+    def assert_within_rate_limits(self, partner: str | None = None) -> None:
+        """Fail if this session's requests exceeded a rate limit (see ``ImnotClient``)."""
+        self.client.assert_within_rate_limits(partner, session=self.id)
 
     def delete(self) -> None:
         """Drop this session's payloads. Fine to call when none were set."""

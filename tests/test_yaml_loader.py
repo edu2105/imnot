@@ -1079,18 +1079,14 @@ def test_rate_limit_absent_gives_none():
     assert ep.rate_limit is None
 
 
-def test_rate_limit_on_static_pattern_raises():
-    with pytest.raises(ValueError, match="only supported on 'fetch'"):
-        parse_partner_yaml(_rate_limit_yaml_on_pattern("static"))
-
-
-def test_rate_limit_on_oauth_pattern_raises():
-    with pytest.raises(ValueError, match="only supported on 'fetch'"):
-        parse_partner_yaml(_rate_limit_yaml_on_pattern("oauth"))
+@pytest.mark.parametrize("pattern", ["static", "oauth", "fetch"])
+def test_rate_limit_is_for_every_pattern(pattern):
+    partner = parse_partner_yaml(_rate_limit_yaml_on_pattern(pattern), strict=True)
+    assert partner.datapoints[0].endpoints[0].rate_limit == {"requests_per_minute": 60}
 
 
 # ---------------------------------------------------------------------------
-# rate_limit: block — paginated pattern, page_number_url exception
+# rate_limit: block — paginated pattern
 # ---------------------------------------------------------------------------
 
 
@@ -1120,25 +1116,10 @@ datapoints:
 {extra_fields}"""
 
 
-def test_rate_limit_on_paginated_page_number_url_style_parses():
-    partner = parse_partner_yaml(_rate_limit_yaml_on_paginated_style("page_number_url"))
-    ep = partner.datapoints[0].endpoints[0]
-    assert ep.rate_limit == {"requests_per_minute": 60}
-
-
-def test_rate_limit_on_paginated_offset_limit_style_raises():
-    with pytest.raises(ValueError, match="only supported on 'fetch'"):
-        parse_partner_yaml(_rate_limit_yaml_on_paginated_style("offset_limit"))
-
-
-def test_rate_limit_on_paginated_cursor_style_raises():
-    with pytest.raises(ValueError, match="only supported on 'fetch'"):
-        parse_partner_yaml(_rate_limit_yaml_on_paginated_style("cursor"))
-
-
-def test_rate_limit_on_paginated_page_number_style_raises():
-    with pytest.raises(ValueError, match="only supported on 'fetch'"):
-        parse_partner_yaml(_rate_limit_yaml_on_paginated_style("page_number"))
+@pytest.mark.parametrize("style", ["page_number_url", "offset_limit", "cursor", "page_number"])
+def test_rate_limit_is_for_every_pagination_style(style):
+    partner = parse_partner_yaml(_rate_limit_yaml_on_paginated_style(style))
+    assert partner.datapoints[0].endpoints[0].rate_limit == {"requests_per_minute": 60}
 
 
 @pytest.mark.parametrize("content", ["", "# only a comment\n", "- just\n- a list\n", "plain string\n"])

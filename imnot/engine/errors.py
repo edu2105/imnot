@@ -14,7 +14,9 @@ body and headers, so a mock can answer exactly like the real partner::
 Placeholders (in string values of ``body`` and ``headers``):
 - ``{{errors}}``: the list of validation errors (whole string → the JSON list itself)
 - ``{{message}}``: the same errors joined with "; "
-- ``{{retry_after}}`` / ``{{limit}}``: seconds until the next token / requests per minute (rate limit)
+- rate limit only (also in a rule's ``headers:``): ``{{retry_after}}`` (seconds), ``{{limit}}``, ``{{remaining}}``,
+  ``{{used}}``, ``{{reset}}`` (Unix seconds), ``{{reset_after}}`` (seconds), ``{{reset_iso}}``, ``{{rule}}``,
+  ``{{window}}`` (seconds)
 
 A placeholder from the other block (``{{message}}`` in ``rate_limit.error``) renders empty. In a
 header, a list value is joined with "; ".
@@ -27,7 +29,9 @@ from typing import Any
 
 from fastapi.responses import JSONResponse, Response
 
-_PLACEHOLDER = re.compile(r"\{\{\s*(errors|message|retry_after|limit)\s*\}\}")
+_PLACEHOLDER = re.compile(
+    r"\{\{\s*(errors|message|retry_after|limit|remaining|used|reset|reset_after|reset_iso|rule|window)\s*\}\}"
+)
 
 
 def _render(value: Any, values: dict[str, Any]) -> Any:
@@ -49,7 +53,7 @@ def _header_text(value: Any) -> str:
 
 def _from_spec(spec: dict[str, Any], values: dict[str, Any], base_headers: dict[str, str]) -> Response:
     headers = dict(base_headers)
-    headers.update({str(k): _header_text(v) for k, v in _render(spec.get("headers") or {}, values).items()})
+    headers.update(render_headers(spec.get("headers") or {}, values))
     if "body" not in spec:
         return Response(status_code=spec["status"], headers=headers)  # no body, not a literal `null`
     return JSONResponse(status_code=spec["status"], content=_render(spec["body"], values), headers=headers)
@@ -62,14 +66,14 @@ def validation_error_response(validate: dict[str, Any] | None, errors: list[str]
     return _from_spec(spec, {"errors": errors, "message": "; ".join(errors)}, {})
 
 
-def rate_limit_response(rate_limit: dict[str, Any], capacity: int, retry_after: int) -> Response:
-    base_headers = {"Retry-After": str(retry_after)}
-    spec = rate_limit.get("error")
+def rate_limit_response(
+    spec: dict[str, Any] | None, detail: str, values: dict[str, Any], base_headers: dict[str, str]
+) -> Response:
     if not spec:
-        return JSONResponse(
-            status_code=429,
-            content={"detail": f"Rate limit exceeded: {capacity} requests per minute"},
-            headers=base_headers,
-        )
-    values = {"retry_after": retry_after, "limit": capacity}
+        return JSONResponse(status_code=429, content={"detail": detail}, headers=base_headers)
     return _from_spec(spec, values, base_headers)
+
+
+def render_headers(headers: dict[str, Any], values: dict[str, Any]) -> dict[str, str]:
+    """A ``headers:`` mapping of a rate limit rule, with the same placeholders as its ``error:``."""
+    return {str(k): _header_text(v) for k, v in _render(headers, values).items()}

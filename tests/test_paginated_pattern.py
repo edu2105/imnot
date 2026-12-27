@@ -7,7 +7,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from imnot.engine.patterns.paginated import make_paginated_handler
-from imnot.engine.rate_limiter import RateLimiter
+from imnot.engine.rate_limiter import RateLimiter, with_rate_limits
+from imnot.engine.rate_rules import parse_rules
 from imnot.engine.session_store import SessionStore
 from imnot.loader.yaml_loader import DatapointDef, EndpointDef
 
@@ -111,6 +112,11 @@ def _make_rate_limited_endpoint(requests_per_minute: int, status: int = 200) -> 
         response={"status": status},
         rate_limit={"requests_per_minute": requests_per_minute},
     )
+
+
+def _limited(handler, endpoint):
+    scope = f"{endpoint.method} {endpoint.path}"
+    return with_rate_limits(handler, "p", scope, parse_rules(endpoint.rate_limit, scope, scope), RateLimiter())
 
 
 @pytest.fixture
@@ -867,9 +873,8 @@ def test_page_number_url_rate_limit_429_after_ceiling(store):
     app.state.base_url = "http://localhost:8000"
     datapoint = _make_page_number_url_datapoint()
     endpoint = _make_rate_limited_endpoint(requests_per_minute=2)
-    limiter = RateLimiter()
-    handler = make_paginated_handler("staylink", datapoint, endpoint, store, default_limit=3, limiter=limiter)
-    app.add_api_route("/staylink/listings", handler, methods=["GET"])
+    handler = make_paginated_handler("staylink", datapoint, endpoint, store, default_limit=3)
+    app.add_api_route("/staylink/listings", _limited(handler, endpoint), methods=["GET"])
     c = TestClient(app)
     store.store_global_payload("staylink", "listing", _ten_items())
 
@@ -889,9 +894,8 @@ def test_page_number_url_rate_limit_shared_across_pages(store):
     app.state.base_url = "http://localhost:8000"
     datapoint = _make_page_number_url_datapoint()
     endpoint = _make_rate_limited_endpoint(requests_per_minute=1)
-    limiter = RateLimiter()
-    handler = make_paginated_handler("staylink", datapoint, endpoint, store, default_limit=3, limiter=limiter)
-    app.add_api_route("/staylink/listings", handler, methods=["GET"])
+    handler = make_paginated_handler("staylink", datapoint, endpoint, store, default_limit=3)
+    app.add_api_route("/staylink/listings", _limited(handler, endpoint), methods=["GET"])
     c = TestClient(app)
     store.store_global_payload("staylink", "listing", _ten_items())
 

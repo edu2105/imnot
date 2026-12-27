@@ -41,7 +41,8 @@ from imnot.engine.patterns.oauth import make_oauth_handler
 from imnot.engine.patterns.paginated import make_paginated_handler
 from imnot.engine.patterns.push import delivery_config, fire_callback, make_fire_handler, make_push_handler
 from imnot.engine.patterns.static import make_static_handler
-from imnot.engine.rate_limiter import RateLimiter
+from imnot.engine.rate_limiter import RateLimiter, with_rate_limits
+from imnot.engine.rate_rules import parse_rules
 from imnot.engine.session_id import SESSION_ID_PATTERN
 from imnot.engine.session_store import SessionStore
 from imnot.engine.stress_router import register_stress_routes
@@ -264,11 +265,17 @@ def _register_consumer_routes(
     # the new ones. Re-adding a live route would leave two routes (the old one still wins) and,
     # for paginated, point its config ref at a list the live handler no longer reads.
     known = {key for key, who in registered_routes.items() if who == owner}
+    partner_rules = parse_rules(partner.rate_limits, partner.partner, "partner") if partner.rate_limits else []
 
     def _add(endpoint: EndpointDef, handler: Any) -> None:
         """Register canonical path + trailing-slash alias (hidden from schema), with delay_ms/fail applied."""
         path, method = endpoint.path, endpoint.method
         handler = with_faults(handler, endpoint, app.state.fault_counters)
+        scope = f"{method.upper()} {path}"
+        rules = parse_rules(endpoint.rate_limit, scope, scope) if endpoint.rate_limit else []
+        handler = with_rate_limits(
+            handler, partner.partner, scope, partner_rules + rules, limiter, cost=endpoint.rate_limit_cost
+        )
         app.add_api_route(path, handler, methods=[method])
         if path != "/":
             app.add_api_route(path + "/", handler, methods=[method], include_in_schema=False)
@@ -298,7 +305,7 @@ def _register_consumer_routes(
             if (endpoint.method.upper(), endpoint.path) in known:
                 continue
             _check_route_collision(endpoint.method, endpoint.path, partner.partner, datapoint.name, registered_routes)
-            handler = make_fetch_handler(partner.partner, datapoint, endpoint, store, limiter)
+            handler = make_fetch_handler(partner.partner, datapoint, endpoint, store)
             _add(endpoint, handler)
             registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
             logger.debug("Registered fetch route %s %s", endpoint.method, endpoint.path)
@@ -342,9 +349,7 @@ def _register_consumer_routes(
             ref_key = (partner.partner, datapoint.name, endpoint.method.upper(), endpoint.path)
             pagination_ref: list[dict] = [datapoint.pagination or {}]
             paginated_config_refs[ref_key] = pagination_ref
-            handler = make_paginated_handler(
-                partner.partner, datapoint, endpoint, store, default_limit, pagination_ref, limiter
-            )
+            handler = make_paginated_handler(partner.partner, datapoint, endpoint, store, default_limit, pagination_ref)
             _add(endpoint, handler)
             registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
             logger.debug("Registered paginated route %s %s", endpoint.method, endpoint.path)
@@ -356,6 +361,7 @@ def _unregister_partner_routes(app: FastAPI, partner_name: str) -> None:
     owned = {key for key, owner in registered.items() if owner.split("/", 1)[0] == partner_name}
     admin_dps = {k for k in app.state.registered_admin_dps if k[0] == partner_name}
     _unregister_routes(app, owned, admin_dps)
+    app.state.rate_limiter.reset(partner=partner_name)
 
 
 def _unregister_routes(app: FastAPI, route_keys: set[tuple[str, str]], admin_dps: set[tuple[str, str]]) -> None:
@@ -659,6 +665,18 @@ def _register_infra_routes(
         counters.clear()
         return JSONResponse({"status": "ok", "cleared": cleared})
 
+    async def rate_limit_report(request: Request) -> JSONResponse:
+        """How close the requests came to every rate limit. Filters: partner, session."""
+        q = request.query_params
+        return JSONResponse(request.app.state.rate_limiter.report(q.get("partner"), q.get("session")))
+
+    async def reset_rate_limits(request: Request) -> JSONResponse:
+        """Start every rate limit again, or only those of ?partner= or ?session=."""
+        q = request.query_params
+        return JSONResponse(
+            {"status": "ok", "cleared": request.app.state.rate_limiter.reset(q.get("partner"), q.get("session"))}
+        )
+
     async def list_requests(request: Request) -> JSONResponse:
         """Request journal, newest first. Filters: partner, datapoint, session, method; limit (1-1000, default 50)."""
         q = request.query_params
@@ -765,7 +783,9 @@ def _register_infra_routes(
                         "method": ep.method,
                         "path": ep.path,
                         "step": ep.step,
-                        "requests_per_minute": ep.rate_limit.get("requests_per_minute") if ep.rate_limit else None,
+                        "requests_per_minute": ep.rate_limit.get("requests_per_minute")
+                        if isinstance(ep.rate_limit, dict)
+                        else None,
                     }
                     for ep in dp.endpoints
                 ],
@@ -1189,6 +1209,8 @@ def _register_infra_routes(
     app.add_api_route("/imnot/admin/sessions", list_sessions, methods=["GET"])
     app.add_api_route("/imnot/admin/sessions/{session_id}", delete_session, methods=["DELETE"])
     app.add_api_route("/imnot/admin/faults", reset_faults, methods=["DELETE"])
+    app.add_api_route("/imnot/admin/rate-limits", rate_limit_report, methods=["GET"])
+    app.add_api_route("/imnot/admin/rate-limits", reset_rate_limits, methods=["DELETE"])
     app.add_api_route("/imnot/admin/requests", list_requests, methods=["GET"])
     app.add_api_route("/imnot/admin/requests", clear_requests, methods=["DELETE"])
     app.add_api_route("/imnot/admin/partners", list_partners, methods=["GET"])

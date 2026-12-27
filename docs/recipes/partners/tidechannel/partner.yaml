@@ -1,0 +1,20 @@
+# Recipe: the limits in a partner's documentation, declared once to check that your code respects them.
+partner: tidechannel
+description: Channel manager with rate limits (fictional)
+
+rate_limits:                                 # shared by every endpoint of the partner
+  - name: per-hotel
+    limit: 5
+    per: 1s
+    by: path.hotel                           # each hotel has its own 5 per second
+    enforce: false                           # count, do not reject: the test asserts at the end
+
+datapoints:
+  - name: rates
+    pattern: static
+    endpoints:
+      - method: PUT
+        path: /tidechannel/v1/hotels/{hotel}/rates/{date}
+        response:
+          status: 200
+          body: {hotel: "{{path.hotel}}", date: "{{path.date}}", accepted: true}

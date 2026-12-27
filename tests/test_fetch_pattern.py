@@ -5,7 +5,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from imnot.engine.patterns.fetch import make_fetch_handler
-from imnot.engine.rate_limiter import RateLimiter
+from imnot.engine.rate_limiter import RateLimiter, with_rate_limits
+from imnot.engine.rate_rules import parse_rules
 from imnot.engine.session_store import SessionStore
 from imnot.loader.yaml_loader import DatapointDef, EndpointDef
 
@@ -23,6 +24,11 @@ def _make_endpoint(status: int = 200) -> EndpointDef:
     return EndpointDef(method="GET", path="/api/v2/charges", step=None, response={"status": status})
 
 
+def _limited(handler, endpoint):
+    scope = f"{endpoint.method} {endpoint.path}"
+    return with_rate_limits(handler, "p", scope, parse_rules(endpoint.rate_limit, scope, scope), RateLimiter())
+
+
 @pytest.fixture
 def store(tmp_path):
     s = SessionStore(db_path=tmp_path / "test.db")
@@ -36,7 +42,7 @@ def client(store):
     app = FastAPI()
     datapoint = _make_datapoint()
     endpoint = _make_endpoint()
-    handler = make_fetch_handler("bookingco", datapoint, endpoint, store, RateLimiter())
+    handler = make_fetch_handler("bookingco", datapoint, endpoint, store)
     app.add_api_route("/api/v2/charges", handler, methods=["GET"])
     return TestClient(app, raise_server_exceptions=True), store
 
@@ -47,12 +53,12 @@ def client(store):
 
 
 def test_handler_is_callable(store):
-    handler = make_fetch_handler("bookingco", _make_datapoint(), _make_endpoint(), store, RateLimiter())
+    handler = make_fetch_handler("bookingco", _make_datapoint(), _make_endpoint(), store)
     assert callable(handler)
 
 
 def test_handler_has_unique_name(store):
-    handler = make_fetch_handler("bookingco", _make_datapoint(), _make_endpoint(), store, RateLimiter())
+    handler = make_fetch_handler("bookingco", _make_datapoint(), _make_endpoint(), store)
     assert "fetch" in handler.__name__
     assert "bookingco" in handler.__name__
 
@@ -92,7 +98,7 @@ def test_returns_global_payload(client):
 def test_respects_custom_status_code(store):
     app = FastAPI()
     endpoint = _make_endpoint(status=202)
-    handler = make_fetch_handler("bookingco", _make_datapoint(), endpoint, store, RateLimiter())
+    handler = make_fetch_handler("bookingco", _make_datapoint(), endpoint, store)
     app.add_api_route("/api/v2/charges", handler, methods=["GET"])
     c = TestClient(app)
     store.store_global_payload("bookingco", "charges", {"ok": True})
@@ -145,7 +151,7 @@ def validated_client(store):
         response={"status": 200},
         validate={"body": {"reservation_id": {"required": True}}},
     )
-    handler = make_fetch_handler("bookingco", datapoint, endpoint, store, RateLimiter())
+    handler = make_fetch_handler("bookingco", datapoint, endpoint, store)
     app.add_api_route("/api/v2/charges", handler, methods=["GET"])
     return TestClient(app, raise_server_exceptions=True), store
 
@@ -161,7 +167,7 @@ def query_validated_client(store):
         response={"status": 200},
         validate={"query": {"format": {"required": True}}},
     )
-    handler = make_fetch_handler("bookingco", datapoint, endpoint, store, RateLimiter())
+    handler = make_fetch_handler("bookingco", datapoint, endpoint, store)
     app.add_api_route("/api/v2/charges", handler, methods=["GET"])
     return TestClient(app, raise_server_exceptions=True), store
 
@@ -197,7 +203,7 @@ def test_fetch_malformed_json_body_treated_as_none_fires_required_error(store):
         response={"status": 200},
         validate={"body": {"reservation_id": {"required": True}}},
     )
-    handler = make_fetch_handler("bookingco", datapoint, endpoint, store, RateLimiter())
+    handler = make_fetch_handler("bookingco", datapoint, endpoint, store)
     app.add_api_route("/api/v2/charges", handler, methods=["POST"])
     c = TestClient(app, raise_server_exceptions=True)
     r = c.post(
@@ -225,8 +231,8 @@ def _make_rate_limited_client(store, requests_per_minute, validate=None):
         validate=validate,
         rate_limit={"requests_per_minute": requests_per_minute},
     )
-    handler = make_fetch_handler("bookingco", datapoint, endpoint, store, RateLimiter())
-    app.add_api_route("/api/v2/charges", handler, methods=["GET"])
+    handler = make_fetch_handler("bookingco", datapoint, endpoint, store)
+    app.add_api_route("/api/v2/charges", _limited(handler, endpoint), methods=["GET"])
     return TestClient(app, raise_server_exceptions=True), store
 
 

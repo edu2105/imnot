@@ -557,9 +557,19 @@ See [partners/README.md](../partners/README.md#request-validation) for the full 
 
 ## Rate limiting
 
-`fetch`-pattern endpoints can declare a `rate_limit: {requests_per_minute: N}` block. imnot enforces it with a token bucket and returns `429` with a `Retry-After` header once the ceiling is exceeded, checked before validation and before any payload work.
+Any endpoint can have a `rate_limit:`, and a partner can have `rate_limits:` shared by all its endpoints:
 
-See [partners/README.md](../partners/README.md#rate-limiting) for the full field reference and v1 scope (`fetch` pattern, plus `paginated` endpoints using `pagination.style: page_number_url` — see partners/README.md for the full scope note).
+```yaml
+rate_limits:
+  - {limit: 10, per: 1s, by: credential}
+  - {limit: 5000, per: 1d, algorithm: fixed_window, by: headers.X-Hotel-Id, enforce: false}
+```
+
+By default a request over the limit gets a `429` with `Retry-After`. With `enforce: false` it is answered as usual
+and only counted, to check whether your code respects the partner's limit: see `GET /imnot/admin/rate-limits`.
+
+Fixed and sliding windows, token and leaky buckets, concurrency, weighted requests, quota headers and temporary
+blocks are in the [reference](../partners/README.md#rate-limiting).
 
 ---
 

@@ -7,11 +7,12 @@ it. The tests run in imnot's own CI, so what you copy works.
 |---|---|---|
 | Confirms a payment with a **signed webhook**, and retries when your endpoint fails | [bookingco/partner.yaml](partners/bookingco/partner.yaml) | [test_signed_webhook.py](test_signed_webhook.py) |
 | Announces **new reservations with a webhook** nobody asked for, behind OAuth, to a service that cannot send an imnot header | [harbourpms/partner.yaml](partners/harbourpms/partner.yaml) | [test_hotel_reservation_webhook.py](test_hotel_reservation_webhook.py) |
+| **Limits how fast you may call it**, and you want proof that your code respects it | [tidechannel/partner.yaml](partners/tidechannel/partner.yaml) | [test_respects_rate_limits.py](test_respects_rate_limits.py) |
 | Runs an **export in the background**: submit, poll while it is `RUNNING`, download | [staylink/partner.yaml](partners/staylink/partner.yaml) | [test_async_export.py](test_async_export.py) |
 | Needs an **OAuth token** and returns a list **page by page with a cursor** | [ratesync/partner.yaml](partners/ratesync/partner.yaml) | [test_oauth_cursor_pagination.py](test_oauth_cursor_pagination.py) |
 | Answers **`503` or `429`** and then recovers | [flakyco/partner.yaml](partners/flakyco/partner.yaml) | [test_failures_and_rate_limits.py](test_failures_and_rate_limits.py) |
 
-All five partners are fictional.
+All six partners are fictional.
 
 ## Using one
 
@@ -37,6 +38,5 @@ This folder is laid out like a project that uses imnot: a `pytest.ini`, `partner
 
 - The webhook goes to an address on your machine. imnot refuses link-local and cloud metadata
   addresses, nothing else, unless the server sets an allowlist ([callback reference](../../partners/README.md#pattern-callback)).
-- `fail.first_n` and `pending.times` start from zero for each test (each session, each new id). A
-  `rate_limit` is shared by everyone calling that endpoint, like a real API key: keep it to one test.
+- `fail.first_n`, `rate_limit` and `pending.times` start from zero for each test (each session, each new id).
 - Every option used here is in the [partner YAML reference](../../partners/README.md).
