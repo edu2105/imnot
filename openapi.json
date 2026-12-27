@@ -124,6 +124,38 @@
         }
       }
     },
+    "/imnot/admin/rate-limits": {
+      "get": {
+        "summary": "Rate Limit Report",
+        "description": "How close the requests came to every rate limit. Filters: partner, session.",
+        "operationId": "rate_limit_report_imnot_admin_rate_limits_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Reset Rate Limits",
+        "description": "Start every rate limit again, or only those of ?partner= or ?session=.",
+        "operationId": "reset_rate_limits_imnot_admin_rate_limits_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/imnot/admin/requests": {
       "get": {
         "summary": "List Requests",
