@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 from imnot.engine.errors import rate_limit_response, validation_error_response
 from imnot.engine.patterns import no_payload_response
 from imnot.engine.rate_limiter import RateLimiter
+from imnot.engine.session_id import SCOPE_PREFIX_KEY
 from imnot.engine.session_store import SessionStore, _now
 from imnot.engine.validator import validate_request
 from imnot.loader.yaml_loader import DatapointDef, EndpointDef
@@ -266,7 +267,7 @@ def _page_number_url(
         items = slice_
 
     def _build_url(target_page: int) -> str:
-        base_url = str(request.app.state.base_url).rstrip("/")
+        base_url = str(request.app.state.base_url).rstrip("/") + request.scope.get(SCOPE_PREFIX_KEY, "")
         query = dict(request.query_params)
         query[page_param] = str(target_page)
         query.setdefault(size_param, str(size))
