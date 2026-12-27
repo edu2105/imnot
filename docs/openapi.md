@@ -28,7 +28,7 @@ Large APIs have hundreds of operations. Import the ones your code calls with `--
 | In the document | In imnot |
 |-----------------|----------|
 | The OAuth token URL, or a `POST` that answers `access_token` | [`oauth`](patterns.md) |
-| `POST` that answers `202`, with a `GET` on the same path plus an id | `polling`, with the `HEAD` status check in between if there is one |
+| An operation that answers `202`, and the `GET` with its result | `polling`, with the `HEAD` status check in between if there is one. [More below](#jobs) |
 | A list with `offset`/`limit`, `cursor` or page parameters | `paginated` |
 | `webhooks`, `x-webhooks` and `callbacks` | `callback`: your test sends it with [`fire_webhook`](pytest.md) |
 | Any other operation with a JSON answer | `fetch`, by id when the path ends in a parameter |
@@ -37,6 +37,18 @@ Large APIs have hundreds of operations. Import the ones your code calls with `--
 The answers are the examples in the document. Without examples they are made from the schema: right types and
 allowed values, but not data that makes sense together. For that, add an
 [`entities:`](../partners/README.md#generated-data-entities) block.
+
+### Jobs
+
+imnot looks for the `GET` with the result of a job in this order:
+
+1. The `links` of the `202` answer.
+2. The same path plus an id: `POST /exports` and `GET /exports/{id}`.
+3. A path that ends with the same words: `POST /hotels/{hotelId}/notesMassUpdate` and `GET /hotels/{hotelId}/massUpdate/{id}`.
+4. If the `202` has a `Location` header, the only `/jobs/{id}`, `/operations/{id}` or `/tasks/{id}` there is.
+
+The last two are a guess, so the command prints a note: check them. When several operations lead to the same `GET`,
+they go in one datapoint and share its payload.
 
 ## What to check afterwards
 

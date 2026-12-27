@@ -231,7 +231,8 @@ def test_samples_from_schemas(schema, sample):
     assert _one(_answers(schema))[1] == sample
 
 
-def test_a_null_example_is_no_example():
+def test_an_empty_example_is_no_example():
+    assert _one(_answers({"properties": {"n": {"type": "integer"}}}, example={}))[1] == {"n": 1}
     assert _one(_answers({"type": "object"}, example=None))[1] == {}
     assert _one(_answers({}, examples={"a": {"value": {"n": 1}}}))[1] == {"n": 1}
 
@@ -276,7 +277,74 @@ def test_a_job_with_its_id_in_the_body_and_one_with_no_result():
     assert submit_step.response == {"status": 202, "generates_id": True, "id_body_field": "jobId"}
     del doc["paths"]["/jobs/{jobId}"]
     found = convert(doc, "p")
-    assert "no GET /jobs/{id}" in found.notes[0] and found.payloads == {"post-jobs": {"jobId": "7"}}
+    assert "no GET for its result" in found.notes[0] and found.payloads == {"post-jobs": {"jobId": "7"}}
+
+
+def _jobs(paths):
+    """Import *paths* (``"POST /a": response of the 202`` or ``"GET /b"``) → ``{datapoint: [method and path]}``."""
+    doc = {"openapi": "3.0.0", "paths": {}}
+    for route, accepted in paths.items():
+        method, path = route.split()
+        done = {"200": {"content": {"application/json": {"example": {"done": True}}}}}
+        responses = done if accepted is None else accepted if "201" in accepted else {"202": accepted}
+        operation = {"operationId": f"{method} {path}", "responses": responses}
+        doc["paths"].setdefault(path, {})[method.lower()] = operation
+    found = convert(doc, "p")
+    dps = parse_partner_yaml(found.yaml_text, strict=True).datapoints
+    return found, [[f"{ep.method} {ep.path}" for ep in dp.endpoints] for dp in dps if dp.pattern == "polling"]
+
+
+LOCATION = {"headers": {"location": {"schema": {"type": "string"}}}}
+
+
+@pytest.mark.parametrize(
+    "start, answer, result",
+    [
+        ("POST /h/{h}/notesMassUpdate", {}, "/h/{h}/massUpdate"),  # the end of the name
+        ("POST /h/{h}/blocks/{b}/rooming-list", {}, "/h/{h}/rooming-list"),  # the same name, further up
+        ("DELETE /h/stays", {}, "/h/stays"),
+        ("POST /exports", LOCATION, "/jobs"),  # one place for every job
+        ("POST /start", {"links": {"r": {"operationId": "GET /results/{x}"}}}, "/results"),
+    ],
+)
+def test_a_job_with_its_result_on_another_path(start, answer, result):
+    _, jobs = _jobs({start: answer, f"GET {result}/{{x}}": None})
+    assert jobs == [[start, f"GET {result}/{{id}}"]]
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        {"POST /runs/{r}/cancel": {}, "GET /jobs/{x}": None},  # a job, but nothing says it is this one
+        {"POST /exports": LOCATION, "GET /jobs/{x}": None, "GET /tasks/{x}": None},  # which one?
+        {"POST /oldorders": {}, "GET /orders/{x}": None},  # not a word of its own
+        {"POST /bigOrders": {}, "GET /orders/{x}": None, "POST /orders": {"201": {}}},  # orders, not jobs
+        {"POST /h/{h}/orders": {}, "GET /g/{g}/orders/{x}": None},
+        {"PUT /orders/{x}": {}, "GET /orders/{x}": None},
+    ],
+)
+def test_a_result_that_may_not_be_of_the_job_is_left_alone(paths):
+    assert _jobs(paths)[1] == []
+
+
+def test_several_jobs_share_one_result(tmp_path):
+    starts = ["POST /hotels/{id}/notesMassUpdate", "POST /hotels/{id}/tracesMassUpdate"]
+    found, jobs = _jobs({starts[0]: {}, starts[1]: {}, "GET /hotels/{id}/massUpdate/{x}": None})
+    assert jobs == [[*(s.replace("{id}", "{parent_id}") for s in starts), "GET /hotels/{parent_id}/massUpdate/{id}"]]
+    assert found.notes == [
+        "GET /hotels/{id}/massUpdate/{x}: taken for the result of /hotels/{id}/notesMassUpdate, "
+        "/hotels/{id}/tracesMassUpdate. Check it"
+    ]
+    (tmp_path / "partners" / "p" / "payloads").mkdir(parents=True)
+    (tmp_path / "partners" / "p" / "partner.yaml").write_text(found.yaml_text)
+    for name, payload in found.payloads.items():
+        (tmp_path / "partners" / "p" / "payloads" / f"{name}.json").write_text(json.dumps(payload))
+    with TestClient(create_app(partners_dir=tmp_path / "partners", db_path=tmp_path / "t.db")) as client:
+        locations = [
+            client.post(f"/hotels/LIS/{name}").headers["Location"] for name in ("notesMassUpdate", "tracesMassUpdate")
+        ]
+        assert len(set(locations)) == 2 and all(loc.startswith("/hotels/LIS/massUpdate/") for loc in locations)
+        assert [client.get(loc).json() for loc in locations] == [{"done": True}] * 2
 
 
 def test_token_endpoint_by_its_answer():
