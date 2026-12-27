@@ -1,0 +1,49 @@
+name: Release pytest-imnot
+
+# packages/pytest-imnot has its own version and rarely changes: it only installs imnot.
+on:
+  push:
+    tags:
+      - "pytest-imnot-v*"
+
+jobs:
+  publish:
+    name: Publish to PyPI
+    runs-on: ubuntu-latest
+    environment: production   # same approval as the imnot release
+    permissions:
+      contents: read
+      id-token: write   # OIDC trusted publishing — no long-lived token
+    defaults:
+      run:
+        working-directory: packages/pytest-imnot
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify tag matches pyproject.toml
+        run: |
+          VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [ "$GITHUB_REF_NAME" != "pytest-imnot-v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $VERSION"
+            exit 1
+          fi
+
+      - name: Build package
+        run: |
+          pip install build
+          python -m build
+
+      - name: Check that it installs with the published imnot
+        run: |
+          pip install dist/*.whl
+          pip check
+          pytest --fixtures | grep imnot_session
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33  # release/v1 (v1.14.2)
+        with:
+          packages-dir: packages/pytest-imnot/dist

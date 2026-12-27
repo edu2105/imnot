@@ -1,6 +1,6 @@
 # Using imnot from pytest
 
-`pip install imnot` also installs a pytest plugin. It starts imnot for the test run, gives every
+`pip install imnot` also installs a pytest plugin (`pip install pytest-imnot` gives you the same one). It starts imnot for the test run, gives every
 test its own session, and stops the server at the end. No `conftest.py` needed.
 
 ```python
