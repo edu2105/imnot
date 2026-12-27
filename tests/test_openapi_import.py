@@ -413,6 +413,11 @@ def test_only_picks_webhooks_and_base_path_can_change():
         ("{", "not valid JSON or YAML"),
         ("- 1", "not an OpenAPI document"),
         ("a: 1", "expected 'openapi: 3.x'"),
+        ("a: &a [*a]", "nested too deeply"),
+        (
+            "\n".join(["a0: &a0 [1]"] + [f"a{i}: &a{i} [{', '.join([f'*a{i - 1}'] * 9)}]" for i in range(1, 30)]),
+            "too large",
+        ),
         ("openapi: 3.0.0", "no operation imnot can mock"),
         ("{openapi: 3.0.0, paths: {/a: {get: {$ref: '#/nope'}}}}", "points to nothing"),
         ("{openapi: 3.0.0, paths: {/a: {$ref: '#/paths/~1a'}}}", "points to itself"),
@@ -537,3 +542,68 @@ def test_a_no_content_answer_has_no_body_over_real_http(tmp_path):
         server.should_exit = True
         thread.join(10)
     assert answer.status_code == 204 and errors == []
+
+
+def test_force_removes_the_payloads_of_the_earlier_import(imported):
+    folder, _ = imported
+    run = CliRunner().invoke
+    assert run(cli, ["import", "openapi", "spec.yaml", "--only", "getReservation", "--force"]).exit_code == 0
+    assert [p.name for p in folder.glob("partners/*/payloads/*")] == ["get-reservation.json"]
+    assert run(cli, ["validate"]).exit_code == 0
+
+
+# ---------------------------------------------------------------------------
+# POST /imnot/admin/partners/import/openapi
+# ---------------------------------------------------------------------------
+
+IMPORT = "/imnot/admin/partners/import/openapi"
+
+
+@pytest.mark.parametrize("stateless", [False, True])
+def test_endpoint_imports_and_answers_at_once(tmp_path, stateless):
+    partners = tmp_path / "partners"
+    partners.mkdir()
+    app = create_app(partners_dir=partners, db_path=tmp_path / "t.db", stateless=stateless)
+    with TestClient(app) as client:
+        first = client.post(IMPORT, content=SPEC, params={"only": ["getReservation", "listReservations"]})
+        assert first.status_code == 201, first.text
+        assert first.json()["partner"] == "harbour-pms" and first.json()["persisted"] is not stateless
+        assert [dp["pattern"] for dp in first.json()["datapoints"]] == ["paginated", "fetch"]
+        assert client.get("/api/v1/reservations/R-1").json() == RESERVATION
+
+        again = client.post(IMPORT, content=SPEC)
+        assert again.status_code == 409 and again.json()["partner"] == "harbour-pms"
+
+        replaced = client.post(IMPORT, content=SPEC, params={"only": "getRes*", "validate": "true", "force": "true"})
+        assert replaced.status_code == 200 and replaced.json()["created"] is False
+        assert client.get("/api/v1/reservations").status_code == 404
+        assert client.get("/api/v1/reservations/R-1").json() == RESERVATION
+        client.post("/imnot/admin/reload")
+        assert client.get("/api/v1/reservations/R-1").status_code == (404 if stateless else 200)
+    files = sorted(p.name for p in partners.rglob("*") if p.is_file())
+    assert files == ([] if stateless else ["get-reservation.json", "partner.yaml"])
+
+
+def test_endpoint_errors(tmp_path):
+    (tmp_path / "partners").mkdir()
+    secret = tmp_path / "secret.yaml"
+    secret.write_text("{a: 1}")
+    with TestClient(create_app(partners_dir=tmp_path / "partners", db_path=tmp_path / "t.db")) as client:
+        reads_a_file = f"{{openapi: 3.0.0, paths: {{/a: {{$ref: '{secret}'}}}}}}"
+        for body in ("nope", b"\xff\xfe", reads_a_file):
+            assert client.post(IMPORT, content=body).status_code == 422
+        assert client.post(IMPORT, content=SPEC, params={"partner": "../x"}).status_code == 422
+        assert "in another document" in client.post(IMPORT, content=reads_a_file).json()["detail"]
+    assert list((tmp_path / "partners").iterdir()) == []
+    with TestClient(create_app(partners_dir=None, db_path=tmp_path / "t.db")) as client:
+        assert client.post(IMPORT, content=SPEC).status_code == 400
+
+
+def test_endpoint_when_the_partners_directory_cannot_be_written(tmp_path, monkeypatch):
+    def denied(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    (tmp_path / "partners").mkdir()
+    monkeypatch.setattr("imnot.engine.router.register_partner", denied)
+    with TestClient(create_app(partners_dir=tmp_path / "partners", db_path=tmp_path / "t.db")) as client:
+        assert client.post(IMPORT, content=SPEC).status_code == 403

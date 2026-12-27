@@ -11,6 +11,7 @@ Responsibilities:
 - Register fixed infra endpoints:
     GET  /imnot/admin/sessions
     GET  /imnot/admin/partners
+    POST /imnot/admin/partners/import/openapi
     POST /imnot/admin/reload
 """
 
@@ -32,6 +33,7 @@ from typing import Any
 
 import yaml
 from fastapi import BackgroundTasks, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from imnot.config import UIConfig
@@ -58,6 +60,7 @@ from imnot.loader.yaml_loader import (
     load_partners,
     payload_shape_error,
 )
+from imnot.openapi_import import convert, parse_document
 from imnot.partners import (
     EXAMPLE_PARTNERS,
     dropped_fields,
@@ -67,6 +70,7 @@ from imnot.partners import (
     register_partner,
     validate_partner_yaml,
     write_example_partner,
+    write_payloads,
 )
 from imnot.postman import build_postman_collection
 
@@ -1259,6 +1263,76 @@ def _register_infra_routes(
             },
         )
 
+    async def import_openapi_handler(request: Request) -> JSONResponse:
+        """Create a partner from an OpenAPI 3 or Swagger 2 document (the body, JSON or YAML).
+
+        Query params, like the options of `imnot import openapi`:
+            partner (default: from the document's title), only (repeatable), base_path,
+            validate (bool), force (bool: replace the partner, payloads included).
+
+        Returns 201 on create, 200 on replace, 409 if it exists, 422 if the document cannot be imported,
+        403 when the partners directory cannot be written. Stateless mode keeps the partner in memory.
+        """
+        stateless: bool = getattr(request.app.state, "stateless", False)
+        partners_dir: Path | None = request.app.state.partners_dir
+        if partners_dir is None and not stateless:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": "No partners_dir configured — server was not started via `imnot start`."},
+            )
+        query = request.query_params
+        force = query.get("force", "false").lower() == "true"
+        body = await request.body()
+
+        def convert_body() -> Any:
+            return convert(
+                parse_document(body.decode("utf-8-sig")),
+                query.get("partner") or None,
+                base_path=query.get("base_path"),
+                only=query.getlist("only"),
+                validate=query.get("validate", "false").lower() == "true",
+            )
+
+        try:
+            found = await run_in_threadpool(convert_body)  # seconds, for the largest documents
+            partner = validate_partner_yaml(found.yaml_text)
+            created = not any(p.partner == partner.partner for p in partners)
+            if not created and not force:
+                raise FileExistsError(f"Partner '{partner.partner}' already exists.")
+            if not stateless:
+                result = register_partner(found.yaml_text, partners_dir, force=force)
+                partner, created = result.partner, result.created
+                write_payloads(result.dest_file.parent, found.payloads)
+        except (yaml.YAMLError, ValueError) as exc:
+            return JSONResponse(status_code=422, content={"status": "error", "detail": str(exc)})
+        except FileExistsError:
+            detail = f"Partner '{partner.partner}' already exists. Use ?force=true to replace it."
+            return JSONResponse(
+                status_code=409, content={"status": "error", "detail": detail, "partner": partner.partner}
+            )
+        except OSError as exc:
+            return _partners_read_only_response(exc)
+
+        partner.seed_payloads = found.payloads
+        _unregister_partner_routes(request.app, partner.partner)
+        if stateless:
+            request.app.state.memory_partners[partner.partner] = found.yaml_text
+        added, conflicts = _hot_load_partner(request.app, partner)
+        seed_payloads(request.app.state.store, [partner])
+        return JSONResponse(
+            status_code=201 if created else 200,
+            content={
+                "status": "ok",
+                "partner": partner.partner,
+                "created": created,
+                "persisted": not stateless,
+                "datapoints": [{"name": dp.name, "pattern": dp.pattern} for dp in partner.datapoints],
+                "notes": found.notes,
+                "routes_added": added,
+                "routes_conflicts": conflicts,
+            },
+        )
+
     async def postman_collection(request: Request) -> JSONResponse:
         return JSONResponse(
             build_postman_collection(
@@ -1281,6 +1355,7 @@ def _register_infra_routes(
     app.add_api_route("/imnot/admin/partners", list_partners, methods=["GET"])
     app.add_api_route("/imnot/admin/partners", create_partner_handler, methods=["POST"])
     app.add_api_route("/imnot/admin/partners/examples", load_examples_handler, methods=["POST"])
+    app.add_api_route("/imnot/admin/partners/import/openapi", import_openapi_handler, methods=["POST"])
     app.add_api_route("/imnot/admin/partners/{partner_name}", get_partner, methods=["GET"])
     app.add_api_route("/imnot/admin/partners/{partner_name}", delete_partner, methods=["DELETE"])
     app.add_api_route("/imnot/admin/partners/{partner_name}/entities/{entity_name}", create_entity, methods=["POST"])
