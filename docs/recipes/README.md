@@ -26,10 +26,20 @@ In each test, one function stands in for your code (`download_export`, `fetch_al
 `get_with_retries`, or the local webhook receiver). Replace it with a call to yours, pointed at
 `imnot_session.base_url`, or [another way to join the session](../pytest.md).
 
+## In Node and Java
+
+The retries and the webhook recipes are also in [Node](node/imnot.test.mjs) and [Java](java/src/test/java/ImnotTest.java),
+with the same mocks. See [other-languages.md](../other-languages.md).
+
 ## Running them here
 
 ```bash
 pytest docs/recipes
+
+# Node and Java, against a server that is running
+imnot start --stateless --strict --partners-dir docs/recipes/partners &
+node --test docs/recipes/node/imnot.test.mjs
+mvn -f docs/recipes/java/pom.xml test
 ```
 
 This folder is laid out like a project that uses imnot: a `pytest.ini`, `partners/` next to it, and the tests.

@@ -42,3 +42,6 @@ superpowers/
 
 # Claude Code skills lock (local tool artifact)
 skills-lock.json
+
+# Java recipe (docs/recipes/java)
+target/

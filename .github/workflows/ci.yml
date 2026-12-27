@@ -159,3 +159,12 @@ jobs:
           IMNOT_QA_PORT: 18000
           IMNOT_QA_CALLBACK_PORT: 18998
         run: bash scripts/qa/run.sh
+
+      - name: Run the Node and Java recipes
+        env:
+          IMNOT_URL: http://127.0.0.1:18100
+        run: |
+          imnot start --stateless --strict --partners-dir docs/recipes/partners --port 18100 &
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors "$IMNOT_URL/healthz"
+          node --test docs/recipes/node/imnot.test.mjs
+          mvn -q -B -f docs/recipes/java/pom.xml test
