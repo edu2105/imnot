@@ -36,7 +36,7 @@ from imnot.engine.session_store import SessionStore
 from imnot.loader.yaml_loader import PAYLOAD_PATTERNS, load_partners, load_payload_files, parse_partner_yaml
 from imnot.logging_setup import JsonFormatter, configure_logging, uvicorn_log_config
 from imnot.openapi_import import convert, parse_document
-from imnot.partners import EXAMPLE_PARTNERS, register_partner, write_example_partner
+from imnot.partners import EXAMPLE_PARTNERS, register_partner, write_example_partner, write_payloads
 from imnot.postman import build_postman_collection, collection_stats
 
 DEFAULT_PARTNERS_DIR = "partners"
@@ -952,12 +952,7 @@ def import_openapi(
     if dry_run:
         click.echo(found.yaml_text, nl=False)
     else:
-        payloads_dir = result.dest_file.parent / "payloads"
-        payloads_dir.mkdir(exist_ok=True)
-        for name, payload in found.payloads.items():
-            (payloads_dir / f"{name}.json").write_text(
-                json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-            )
+        write_payloads(result.dest_file.parent, found.payloads)
     datapoints = result.partner.datapoints
     patterns = Counter(dp.pattern for dp in datapoints)
     click.echo(
