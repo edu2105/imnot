@@ -3,6 +3,7 @@
 This guide is the full reference for imnot partner definitions. You do not need to read it all:
 
 - **Writing your first mock?** Start with [Your first mock in 5 minutes](../docs/first-mock.md), then come back for the pattern you need.
+- **Is there an OpenAPI document?** [Import it](../docs/openapi.md) and start from the result.
 - **Looking something up?** Jump to the pattern ([Patterns](#patterns)) or the feature (validation, failures, rate limits) in question.
 - **Generating YAML with an AI assistant?** Give it this whole file; see [the guidance at the end](#guidance-for-ai-assisted-yaml-generation).
 
@@ -179,7 +180,7 @@ The response body and headers can be updated without restarting the server: edit
 | Field | Required | Description |
 |-------|----------|-------------|
 | `status` | Yes | HTTP status code |
-| `body` | Yes | JSON body to return verbatim (object, array or scalar) |
+| `body` | Yes, except with `204` or `304` | JSON body to return verbatim (object, array or scalar) |
 | `headers` | No | Response headers, e.g. `{X-Partner-Version: "2"}`. Values are sent as strings |
 
 **Example — non-standard token endpoint:**
@@ -322,7 +323,8 @@ response:
   id_header_value: /partner/resources/{id}
 ```
 
-`{id}` in `id_header_value` is replaced with the generated UUID at request time.
+`{id}` in `id_header_value` is replaced with the generated UUID at request time, and the other path
+parameters with the ones of the request (`/hotels/{hotelId}/jobs/{id}`).
 
 **Body delivery** — UUID returned as a JSON field in the response body:
 
@@ -1039,8 +1041,8 @@ endpoints:
       status: 200
 ```
 
-- Order: the delay applies first, then the failure, then the normal handler (`rate_limit:` and
-  `validate:` included). A failing endpoint fails before validating, like a partner that is down.
+- Order: `rate_limit:` first, then the delay, then the failure, then the normal handler (`validate:`
+  included). A failing endpoint fails before validating, like a partner that is down.
 - `first_n` is counted per session (`X-Imnot-Session`), or globally without one, so parallel tests
   don't share a counter. `DELETE /imnot/admin/faults` resets every counter; a restart does too.
 - A timeout is just a `delay_ms` longer than your client's timeout.
@@ -1349,8 +1351,8 @@ Run `imnot validate` to check all of this automatically. Unknown keys (usually t
 
 ## Guidance for AI-assisted YAML generation
 
-When generating a `partner.yaml` from a Swagger/OpenAPI spec, Confluence page,
-or API documentation, follow this process:
+From a Swagger/OpenAPI document, run [`imnot import openapi`](../docs/openapi.md) first and improve its result.
+When generating a `partner.yaml` from a Confluence page or API documentation, follow this process:
 
 1. **Identify authentication** — if the API uses OAuth 2.0 client credentials and returns
    the standard `access_token / token_type / expires_in` shape, use the `oauth` pattern.

@@ -19,6 +19,7 @@ ID delivery (submit handler):
 from __future__ import annotations
 
 from typing import Any, Callable
+from urllib.parse import quote
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
@@ -91,6 +92,8 @@ def _make_submit_handler(
         )
         if id_header and id_header_value:
             header_val = id_header_value.replace("{id}", async_uuid)
+            for name, value in request.path_params.items():  # /hotels/{hotelId}/jobs/{id}
+                header_val = header_val.replace(f"{{{name}}}", quote(str(value), safe=""))
             return Response(
                 status_code=status_code,
                 headers={id_header: header_val},

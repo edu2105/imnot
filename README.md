@@ -4,13 +4,20 @@
 [![codecov](https://codecov.io/gh/edu2105/imnot/branch/main/graph/badge.svg)](https://codecov.io/gh/edu2105/imnot)
 [![PyPI version](https://badge.fury.io/py/imnot.svg)](https://badge.fury.io/py/imnot)
 
-**Test your integration before the partner gives you access. And keep testing it when that access is gone.**
+**A stand-in for the third-party APIs your code depends on. For development, and for every kind of test.**
 
-imnot mocks the third-party APIs your code depends on, including the parts that are hard to fake: webhooks, polling jobs, OAuth tokens, paginated lists, rate limits and failures on purpose. You describe the API in one YAML file, and your code only needs another base URL.
+imnot runs a mock of the partner's API that behaves like the real one, including the parts that are hard to fake: webhooks, polling jobs, OAuth tokens, paginated lists, rate limits and failures on purpose. You describe the API in one YAML file, or [import its OpenAPI document](https://github.com/edu2105/imnot/blob/main/docs/openapi.md). Your code only needs another base URL.
 
-- **No sandbox yet?** Build against the partner's documentation and swap the URL when the access arrives.
-- **Tired of a demo reservation that disappears?** Each run invents its own data, the same in the webhook and in the API.
-- **Not sure you respect the partner's rate limit?** Declare it, run your code, and one assertion tells you.
+| Use it for | What you get |
+|------------|--------------|
+| **Local development** | Work offline, with no credentials, and before the partner gives you access |
+| **Testing your API client** | Real HTTP requests and responses, instead of patched functions |
+| **Integration tests** | Each test sets its own answers, and they run in parallel |
+| **End-to-end and smoke tests** | Your whole application runs against it, in CI or in a staging environment, with fresh data each time |
+| **Failures you cannot ask the partner for** | Timeouts, `503`, `429`, unexpected answers, repeated webhooks |
+| **Checking what your code sends** | Every request is recorded: assert on the body, the headers and the partner's rate limit |
+| **Load tests** | Put your system under load without touching the partner's sandbox |
+| **Manual testing, demos and support** | Choose what the partner answers from a web UI, or replay the answer from a bug report |
 
 The name is what the mock would tell you: *"I'm not the real API."*
 
@@ -30,7 +37,13 @@ pipx install imnot      # or: pip install imnot, in a virtualenv
 imnot start             # same UI; `imnot init` first writes the examples as files you can edit
 ```
 
-## A smoke test with an invented reservation
+Have the partner's OpenAPI or Swagger document? This is the whole mock, ready to edit:
+
+```bash
+imnot import openapi partner-api.yaml      # a file or a URL; --only '/reservations*' for a part of it
+```
+
+## Example: a test with a webhook and invented data
 
 A (fictional) hotel system, HarbourPMS, sends a webhook for each new reservation, and your service then asks its API for the details, at most 5 times per second. This is the whole mock, in `partners/harbourpms/partner.yaml`:
 
@@ -151,7 +164,6 @@ To run it next to your tests, in GitHub Actions or with testcontainers: [Running
 
 ## Where it doesn't fit
 
-- **You want a mock generated from an OpenAPI spec.** There is no import; you write the YAML, fill in the Builder or [ask an AI assistant](#writing-the-yaml-with-an-ai-assistant).
 - **You want to record a real API and replay it.** There is no proxy or record mode.
 - **The API speaks XML or SOAP.** Responses are JSON only.
 - **The answer must depend on the request's content.** imnot picks the answer by endpoint and session, not by matching on the body.
@@ -170,6 +182,7 @@ With no `IMNOT_ADMIN_KEY` set (the default), the UI and the whole admin API are 
 | Topic | Doc |
 |-------|-----|
 | Your first mock in 5 minutes | [docs/first-mock.md](https://github.com/edu2105/imnot/blob/main/docs/first-mock.md) |
+| From an OpenAPI or Swagger document | [docs/openapi.md](https://github.com/edu2105/imnot/blob/main/docs/openapi.md) |
 | Recipes: webhooks, invented reservations, rate limits, async export, OAuth + pagination, failures | [docs/recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) |
 | The six patterns (`oauth`, `static`, `fetch`, `polling`, `callback`, `paginated`) | [docs/patterns.md](https://github.com/edu2105/imnot/blob/main/docs/patterns.md) |
 | pytest fixtures & Python client | [docs/pytest.md](https://github.com/edu2105/imnot/blob/main/docs/pytest.md) |
@@ -186,13 +199,13 @@ With no `IMNOT_ADMIN_KEY` set (the default), the UI and the whole admin API are 
 
 ## Writing the YAML with an AI assistant
 
-Paste this into your assistant, with the partner's documentation or an OpenAPI spec:
+With an OpenAPI document, [import it](https://github.com/edu2105/imnot/blob/main/docs/openapi.md) first. When there are only web pages or a PDF, paste this into your assistant:
 
 ```
 I use imnot to mock external APIs for integration testing.
 Generate a partner.yaml file in imnot format for [service name].
 Schema reference: https://github.com/edu2105/imnot/blob/main/partners/README.md
-Endpoints, webhooks and rate limits to mock: [describe them, or paste the documentation]
+Endpoints, webhooks and rate limits to mock: [paste the documentation]
 Add an entities: block that generates the main objects, with the same ids in every payload.
 Output only the YAML — no code, no explanation.
 ```

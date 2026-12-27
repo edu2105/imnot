@@ -4,6 +4,7 @@ CLI entry point for imnot.
 Responsibilities:
 - Provide the `imnot` command group via Click.
 - `imnot start`:         load partner YAMLs, build the FastAPI app, launch Uvicorn.
+- `imnot import openapi`: create a partner from an OpenAPI or Swagger document.
 - `imnot status`:        show active sessions in the store.
 - `imnot routes`:        list all consumer and admin endpoints for loaded partners.
 - `imnot payload get`:   print the current global payload for a datapoint.
@@ -20,9 +21,11 @@ import os
 import signal
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 import click
+import httpx
 import uvicorn
 import yaml
 
@@ -32,6 +35,7 @@ from imnot.engine.egress import CallbackPolicy
 from imnot.engine.session_store import SessionStore
 from imnot.loader.yaml_loader import PAYLOAD_PATTERNS, load_partners, load_payload_files, parse_partner_yaml
 from imnot.logging_setup import JsonFormatter, configure_logging, uvicorn_log_config
+from imnot.openapi_import import convert, parse_document
 from imnot.partners import EXAMPLE_PARTNERS, register_partner, write_example_partner
 from imnot.postman import build_postman_collection, collection_stats
 
@@ -891,6 +895,97 @@ def generate(file_path: str, partners_dir: str, dry_run: bool, json_output: bool
         click.echo("Dry run — no files written.")
     else:
         click.echo("Run `imnot start` or call POST /imnot/admin/reload to activate.")
+
+
+# ---------------------------------------------------------------------------
+# imnot import
+# ---------------------------------------------------------------------------
+
+
+@cli.group("import")
+def import_() -> None:
+    """Create a partner from a description of its API."""
+
+
+@import_.command("openapi")
+@click.argument("spec")
+@click.option("--partner", default=None, help="Name of the partner. Default: from the document's title.")
+@click.option(
+    "--only",
+    multiple=True,
+    metavar="PATTERN",
+    help="Import only the operations whose path, operationId or tag matches, e.g. '/reservations*'. Repeatable.",
+)
+@click.option("--base-path", default=None, help="Path before every route, instead of the document's (e.g. /v1).")
+@click.option(
+    "--validate", is_flag=True, default=False, help="Make the mock reject requests that do not follow the document."
+)
+@click.option(
+    "--partners-dir",
+    default=str(DEFAULT_PARTNERS_DIR),
+    show_default=True,
+    help="Directory to write the partner to. Created if it does not exist.",
+)
+@click.option("--dry-run", is_flag=True, default=False, help="Print the partner.yaml, write nothing.")
+@click.option("--force", is_flag=True, default=False, help="Overwrite the partner if it already exists.")
+def import_openapi(
+    spec: str,
+    partner: str | None,
+    only: tuple[str, ...],
+    base_path: str | None,
+    validate: bool,
+    partners_dir: str,
+    dry_run: bool,
+    force: bool,
+) -> None:
+    """Create a partner from an OpenAPI 3 or Swagger 2 document (SPEC: a file or URL, JSON or YAML)."""
+    try:
+        text, source = _read_spec(spec)
+        found = convert(parse_document(text), partner, source=source, base_path=base_path, only=only, validate=validate)
+        target = _project_partners_dir(partners_dir)
+        result = register_partner(found.yaml_text, target, force=force, dry_run=dry_run)
+    except FileExistsError as exc:
+        _fail(str(exc), False, 2)
+    except (OSError, ValueError, yaml.YAMLError, httpx.HTTPError) as exc:
+        _fail(f"{spec}: {exc}", False, 1)
+
+    if dry_run:
+        click.echo(found.yaml_text, nl=False)
+    else:
+        payloads_dir = result.dest_file.parent / "payloads"
+        payloads_dir.mkdir(exist_ok=True)
+        for name, payload in found.payloads.items():
+            (payloads_dir / f"{name}.json").write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+    datapoints = result.partner.datapoints
+    patterns = Counter(dp.pattern for dp in datapoints)
+    click.echo(
+        f"{found.partner}: {sum(len(dp.endpoints) for dp in datapoints)} endpoint(s) in {len(datapoints)} "
+        f"datapoint(s) ({', '.join(f'{n} {name}' for name, n in patterns.most_common())})",
+        err=dry_run,
+    )
+    for note in found.notes:
+        click.echo(f"  note: {note}", err=dry_run)
+    if not dry_run:
+        click.echo(f"Written to {result.dest_file.parent}. Check it, then run `imnot start`.")
+
+
+def _read_spec(spec: str) -> tuple[str, Path | None]:
+    if spec.startswith(("http://", "https://")):
+        response = httpx.get(spec, follow_redirects=True, timeout=30)
+        response.raise_for_status()
+        return response.text, None
+    path = Path(spec)
+    return path.read_text(encoding="utf-8"), path
+
+
+def _project_partners_dir(given: str) -> Path:
+    """Like ``_resolve_partners_dir``, for a command that may be the first one run in a project."""
+    try:
+        return _resolve_partners_dir(given)
+    except FileNotFoundError:
+        return Path(given)
 
 
 # ---------------------------------------------------------------------------

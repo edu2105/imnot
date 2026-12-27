@@ -230,9 +230,17 @@ async def test_falsy_or_list_body_is_served_verbatim(body):
 
 @pytest.mark.asyncio
 async def test_missing_body_serves_empty_object():
-    handler = _make_handler("GET", "/x", {"status": 204})
+    handler = _make_handler("GET", "/x", {"status": 202})
     resp = await handler(_empty_request())
     assert json.loads(resp.body) == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [204, 304])
+async def test_statuses_that_cannot_have_a_body(status):
+    handler = _make_handler("GET", "/x", {"status": status, "body": {"a": 1}, "headers": {"ETag": "1"}})
+    resp = await handler(_empty_request())
+    assert (resp.status_code, resp.body, resp.headers["etag"]) == (status, b"", "1")
 
 
 @pytest.mark.asyncio

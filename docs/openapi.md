@@ -1,0 +1,55 @@
+# From an OpenAPI document to a mock
+
+If the partner publishes an OpenAPI 3 or Swagger 2 document, one command writes the mock:
+
+```bash
+imnot import openapi partner-api.yaml          # a file or a URL, JSON or YAML
+imnot start
+```
+
+It creates `partners/<name>/partner.yaml` and one file per answer in `partners/<name>/payloads/`. The paths are the
+real ones, base path included, so your code only changes the host. From there it is a partner like any other: edit
+it, upload answers per test, add failures.
+
+| Option | Description |
+|--------|-------------|
+| `--partner <name>` | Name of the partner. Default: from the document's title |
+| `--only <pattern>` | Import only some operations, by path, `operationId` or tag, with `*`. Repeatable: `--only '/reservations*' --only Rates` |
+| `--validate` | The mock answers `422` to requests that do not follow the document (required fields, types, allowed values…) |
+| `--base-path <path>` | Path before every route, instead of the one in the document |
+| `--dry-run` | Print the `partner.yaml` and write nothing |
+| `--force` | Overwrite the partner, payloads included |
+| `--partners-dir <path>` | Where to write. Default: `partners` |
+
+Large APIs have hundreds of operations. Import the ones your code calls with `--only`: the YAML stays readable.
+
+## What each operation becomes
+
+| In the document | In imnot |
+|-----------------|----------|
+| The OAuth token URL, or a `POST` that answers `access_token` | [`oauth`](patterns.md) |
+| `POST` that answers `202`, with a `GET` on the same path plus an id | `polling`, with the `HEAD` status check in between if there is one |
+| A list with `offset`/`limit`, `cursor` or page parameters | `paginated` |
+| `webhooks`, `x-webhooks` and `callbacks` | `callback`: your test sends it with [`fire_webhook`](pytest.md) |
+| Any other operation with a JSON answer | `fetch`, by id when the path ends in a parameter |
+| An answer without a body, such as `204` | `static` |
+
+The answers are the examples in the document. Without examples they are made from the schema: right types and
+allowed values, but not data that makes sense together. For that, add an
+[`entities:`](../partners/README.md#generated-data-entities) block.
+
+## What to check afterwards
+
+The command prints a note for whatever it left out or could not know. Usually:
+
+- **An id answers `404`.** Only the ids in the payload exist, like in a real API. `payloads/get-reservation.json` has
+  one, taken from the document's example (or `1`). Add yours there or per test.
+- **Webhook signatures.** Documents do not say how webhooks are signed. Add
+  [`signature:`](../partners/README.md#pattern-callback) if they are.
+- **Rate limits.** Add [`rate_limits:`](../partners/README.md#rate-limiting) from the partner's documentation.
+- **Paginated envelopes.** imnot sends the list, the total and the "more pages" fields. Others, such as `offset`, are
+  left out.
+
+Not supported: answers that are not JSON, and references to documents on other servers (download a bundled one). Only
+the first success answer of each operation is imported; for the errors, use
+[`fail:`](../partners/README.md#failures-and-latency).

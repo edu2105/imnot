@@ -70,9 +70,12 @@ def make_static_handler(
                 body_val = json.loads(body_val)
             except (ValueError, TypeError):
                 pass
-        body_val = await render_response(body_val, request)
         headers = {str(k): str(v) for k, v in (cfg.get("headers") or {}).items()}
-        return JSONResponse(status_code=cfg.get("status", 200), content=body_val, headers=headers)
+        status = cfg.get("status", 200)
+        if status in (204, 304):  # HTTP does not allow a body here
+            return Response(status_code=status, headers=headers)
+        body_val = await render_response(body_val, request)
+        return JSONResponse(status_code=status, content=body_val, headers=headers)
 
     handler.__name__ = f"static_{endpoint.method}_{endpoint.path.replace('/', '_').strip('_')}"
 
