@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
+from imnot.engine.bodies import read_body
 from imnot.engine.errors import validation_error_response
 from imnot.engine.patterns import no_payload_response
 from imnot.engine.session_id import SCOPE_PREFIX_KEY
@@ -32,10 +33,7 @@ def make_paginated_handler(
         if validate_rules is not None:
             body: Any = None
             if validate_rules.get("body"):
-                try:
-                    body = await request.json()
-                except Exception:
-                    body = None
+                body = await read_body(request)
             errors = validate_request(validate_rules, body, request.query_params, request.headers)
             if errors:
                 return validation_error_response(validate_rules, errors)

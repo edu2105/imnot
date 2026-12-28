@@ -344,19 +344,20 @@ datapoints:
         validate: {query: {a: {required: true}}}
         response: {status: 200, headers: {X-A: "1"}, body: {}}
 """
-    switched_to_fetch = """\
+    switched = """\
 partner: sw
 datapoints:
   - name: thing
-    pattern: fetch
+    pattern: paginated
+    pagination: {style: offset_limit, items_field: items}
     endpoints:
       - method: GET
         path: /sw/thing
         response: {status: 200}
 """
-    merged = merge_unmanaged_fields(old, switched_to_fetch)
+    merged = merge_unmanaged_fields(old, switched)
     ep = yaml.safe_load(merged)["datapoints"][0]["endpoints"][0]
-    assert "headers" not in ep["response"]  # static-only key: dropped, not carried into fetch
+    assert "headers" not in ep["response"]  # not a key of paginated: dropped, not carried into paginated
     assert ep["validate"] == {"query": {"a": {"required": True}}}  # valid for every pattern: kept
     parse_partner_yaml(merged, strict=True)  # and the result passes strict validation
 

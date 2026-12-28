@@ -37,6 +37,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 
 from imnot.config import UIConfig
+from imnot.engine.bodies import parse_payload
 from imnot.engine.entities import generate, merge_payload
 from imnot.engine.faults import with_faults
 from imnot.engine.metrics import get_metrics
@@ -163,7 +164,7 @@ def register_routes(
 
 
 def seed_payloads(store: SessionStore, partners: list[PartnerDef]) -> None:
-    """Store payloads from ``partners/<partner>/payloads/*.json`` as global payloads.
+    """Store payloads from ``partners/<partner>/payloads/`` as global payloads.
 
     The files are the source of truth: they overwrite any global payload uploaded earlier for the
     same datapoint (sessions are untouched). Called from the app lifespan once the store is
@@ -172,7 +173,7 @@ def seed_payloads(store: SessionStore, partners: list[PartnerDef]) -> None:
     for partner in partners:
         for dp_name, payload in partner.seed_payloads.items():
             store.store_global_payload(partner.partner, dp_name, payload)
-            _cli_logger.info("Seeded global payload for %s/%s from payloads/%s.json", partner.partner, dp_name, dp_name)
+            _cli_logger.info("Seeded global payload for %s/%s from payloads/", partner.partner, dp_name)
 
 
 # ---------------------------------------------------------------------------
@@ -456,8 +457,8 @@ def _register_admin_routes(
                 },
             )
         try:
-            payload: dict[str, Any] = await request.json()
-        except Exception:
+            payload = parse_payload(await request.body(), request.headers.get("content-type"))
+        except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid JSON body"})
         if (error := _shape_error(payload)) is not None:
             return error
@@ -466,8 +467,8 @@ def _register_admin_routes(
 
     async def upload_session(request: Request) -> JSONResponse:
         try:
-            payload: dict[str, Any] = await request.json()
-        except Exception:
+            payload = parse_payload(await request.body(), request.headers.get("content-type"))
+        except ValueError:
             return JSONResponse(status_code=400, content={"detail": "Invalid JSON body"})
         if (error := _shape_error(payload)) is not None:
             return error

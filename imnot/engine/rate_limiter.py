@@ -27,6 +27,7 @@ from typing import Any, Callable
 from fastapi import Request
 from fastapi.responses import Response
 
+from imnot.engine.bodies import read_body
 from imnot.engine.errors import rate_limit_response, render_headers
 from imnot.engine.journal import is_secret_name
 from imnot.engine.limits import MAX_COUNTERS
@@ -411,10 +412,7 @@ def with_rate_limits(
         request: Request = kwargs["request"]
         body: Any = None
         if needs_body:
-            try:
-                body = await request.json()
-            except Exception:
-                body = None
+            body = await read_body(request)
         context = {
             "path": request.path_params,
             "query": dict(request.query_params),

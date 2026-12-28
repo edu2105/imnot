@@ -17,8 +17,7 @@ import asyncio
 import functools
 from typing import Any, Callable
 
-from fastapi.responses import JSONResponse
-
+from imnot.engine.bodies import body_response
 from imnot.engine.limits import count_call
 from imnot.loader.yaml_loader import EndpointDef
 
@@ -44,7 +43,7 @@ def with_faults(handler: Callable, endpoint: EndpointDef, counters: dict[tuple, 
             if first_n is None or calls < first_n:
                 headers = {str(k): str(v) for k, v in (fail.get("headers") or {}).items()}
                 body = fail["body"] if "body" in fail else DEFAULT_FAIL_BODY
-                return JSONResponse(status_code=fail["status"], content=body, headers=headers)
+                return body_response(fail["status"], body, headers)
         return await handler(**kwargs)
 
     return wrapped

@@ -21,6 +21,7 @@ from urllib.parse import parse_qsl
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
+from imnot.engine.bodies import read_body
 from imnot.engine.errors import validation_error_response
 from imnot.engine.session_id import CREDENTIAL_PREFIX, session_from_credential
 from imnot.engine.validator import validate_request
@@ -59,10 +60,7 @@ def make_oauth_handler(endpoint: EndpointDef) -> Callable:
         if validate_rules is not None:
             body: Any = None
             if validate_rules.get("body"):
-                try:
-                    body = await request.json()
-                except Exception:
-                    body = None
+                body = await read_body(request)
             errors = validate_request(validate_rules, body, request.query_params, request.headers)
             if errors:
                 return validation_error_response(validate_rules, errors)

@@ -209,8 +209,8 @@ def write_payloads(partner_dir: Path, payloads: dict[str, Any]) -> None:
     Files of an earlier version go away: one with no datapoint makes `imnot validate` fail.
     """
     payloads_dir = partner_dir / "payloads"
-    for old in payloads_dir.glob("*.json"):
-        if old.stem not in payloads:
+    for old in [*payloads_dir.glob("*.json"), *payloads_dir.glob("*.xml")]:
+        if old.stem not in payloads or old.suffix == ".xml":
             old.unlink()
     if payloads:
         payloads_dir.mkdir(exist_ok=True)

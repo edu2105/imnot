@@ -2405,7 +2405,7 @@ img, svg {
           + '<h3>Payload Manager</h3>'
           + '<div class="form-stack">'
           + '<div class="form-group">'
-          + '<label class="form-label" for="acc-upload-json-' + pid + '">JSON payload</label>'
+          + '<label class="form-label" for="acc-upload-json-' + pid + '">Payload (JSON or XML)</label>'
           + '<textarea id="acc-upload-json-' + pid + '" rows="4" placeholder=\'{"key": "value"}\' spellcheck="false" class="form-textarea"></textarea>'
           + '</div>'
           + '<div class="acc-upload-actions">'
@@ -2491,6 +2491,9 @@ img, svg {
 
     // ---- Accordion payload load/upload ----
 
+    // Text that starts with "<" is XML: the server stores it and sends it as written.
+    function isXml(text) { return typeof text === 'string' && /^\s*</.test(text); }
+
     function loadAccordionPayload(partner, dp, displayEl) {
       fetch('/imnot/admin/' + encodeURIComponent(partner) + '/' + encodeURIComponent(dp) + '/payload', { headers: authHeaders() })
         .then(function (r) {
@@ -2501,6 +2504,7 @@ img, svg {
         .then(function (data) {
           if (data === null) { displayEl.textContent = 'No global payload set.'; return; }
           var payload = data.payload !== undefined ? data.payload : data;
+          if (isXml(payload)) { displayEl.textContent = payload; return; }
           if (typeof payload === 'string') {
             try { payload = JSON.parse(payload); } catch (e) {}
           }
@@ -2513,7 +2517,7 @@ img, svg {
       var textareaEl = document.getElementById(textareaId);
       var raw = textareaEl.value.trim();
       var body;
-      try { body = JSON.parse(raw); } catch (e) { notify('Invalid JSON: ' + e.message, 'error'); return; }
+      try { body = isXml(raw) ? raw : JSON.parse(raw); } catch (e) { notify('Invalid JSON: ' + e.message, 'error'); return; }
       var url = '/imnot/admin/' + encodeURIComponent(partner) + '/' + encodeURIComponent(dp) + '/payload';
       fetch(url, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) })
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
@@ -2526,7 +2530,7 @@ img, svg {
       var sessionFieldEl = sessionFieldId ? document.getElementById(sessionFieldId) : null;
       var raw = textareaEl.value.trim();
       var body;
-      try { body = JSON.parse(raw); } catch (e) { notify('Invalid JSON: ' + e.message, 'error'); return; }
+      try { body = isXml(raw) ? raw : JSON.parse(raw); } catch (e) { notify('Invalid JSON: ' + e.message, 'error'); return; }
       var url = '/imnot/admin/' + encodeURIComponent(partner) + '/' + encodeURIComponent(dp) + '/payload/session';
       fetch(url, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) })
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
@@ -2577,7 +2581,8 @@ img, svg {
       if (sessionId) hdrs['X-Imnot-Session'] = sessionId;
       var opts = { method: method, headers: hdrs };
       if (rawBody && method !== 'GET' && method !== 'HEAD') {
-        try { JSON.parse(rawBody); opts.body = rawBody; } catch (e) {
+        if (isXml(rawBody)) hdrs['Content-Type'] = 'application/xml';
+        try { if (!isXml(rawBody)) JSON.parse(rawBody); opts.body = rawBody; } catch (e) {
           notify('Invalid JSON body: ' + e.message, 'error'); return;
         }
       }
@@ -2609,7 +2614,8 @@ img, svg {
       if (sessionId) hdrs['X-Imnot-Session'] = sessionId;
       var opts = { method: submitMethod, headers: hdrs };
       if (rawBody) {
-        try { JSON.parse(rawBody); opts.body = rawBody; } catch (e) {
+        if (isXml(rawBody)) hdrs['Content-Type'] = 'application/xml';
+        try { if (!isXml(rawBody)) JSON.parse(rawBody); opts.body = rawBody; } catch (e) {
           notify('Invalid JSON body: ' + e.message, 'error'); return;
         }
       }
