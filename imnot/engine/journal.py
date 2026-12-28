@@ -20,6 +20,7 @@ from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from imnot.engine.bodies import is_xml
 from imnot.loader.yaml_loader import is_reserved_path
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,15 @@ _SECRET_JSON_MEMBER = re.compile(
     rf'("[^"\\]{{0,128}}(?:{_SECRET_PATTERN})[^"\\]{{0,128}}"\s*:\s*)"(?:[^"\\]|\\.)*(?:"|$)', re.IGNORECASE
 )
 _SECRET_FORM_PAIR = re.compile(rf"((?:^|&)[^=&]{{0,128}}(?:{_SECRET_PATTERN})[^=&]{{0,128}}=)[^&]*", re.IGNORECASE)
+# The same in XML: the text of an element (<wsse:Password Type="…">) and an attribute (MessagePassword="…").
+# EchoToken only pairs a request with its answer, and people look for it in the journal.
+_SECRET_XML_NAME = rf"[\w.:-]{{0,128}}(?:(?<!echo)(?:{_SECRET_PATTERN}))[\w.-]{{0,128}}"
+_SECRET_XML_TEXT = re.compile(
+    rf"(<{_SECRET_XML_NAME}(?:\s[^<>]{{0,1024}})?>\s*)(?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<\s])"
+    r"(?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<])*",
+    re.IGNORECASE,
+)
+_SECRET_XML_ATTRIBUTE = re.compile(rf"""(\s{_SECRET_XML_NAME}\s*=\s*)(?:"[^"]*(?:"|$)|'[^']*(?:'|$))""", re.IGNORECASE)
 
 
 def is_secret_name(name: str) -> bool:
@@ -58,6 +68,9 @@ def redact_query(query: str) -> str:
 
 def redact_body(body: str, content_type: str | None) -> str:
     """Replace the values of fields named like a secret (``client_secret``, ``password``, ``access_token``…)."""
+    if is_xml(body):
+        body = _SECRET_XML_TEXT.sub(rf"\g<1>{REDACTED}", body)
+        return _SECRET_XML_ATTRIBUTE.sub(rf'\g<1>"{REDACTED}"', body)
     body = _SECRET_JSON_MEMBER.sub(rf'\g<1>"{REDACTED}"', body)
     if content_type and content_type.split(";")[0].strip().lower() == "application/x-www-form-urlencoded":
         body = redact_query(body)
