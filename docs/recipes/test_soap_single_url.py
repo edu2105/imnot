@@ -3,12 +3,16 @@
 Mock: partners/kestrelpms/partner.yaml. `Pms` stands in for your code.
 """
 
+import queue
+import threading
 import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import httpx
 import pytest
 
 SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
+WSA = "http://www.w3.org/2005/08/addressing"
 
 
 class Pms:
@@ -46,3 +50,40 @@ def test_each_message_gets_its_own_answer(imnot_session):
 def test_an_unknown_message_is_a_fault(imnot_session):
     with pytest.raises(RuntimeError, match="Unknown message"):
         Pms(imnot_session.base_url).call("<CancelReservationRequest/>")
+
+
+@pytest.fixture
+def replies():
+    """Your service, listening for the asynchronous answers: its address and a queue with what arrives."""
+    arrived = queue.Queue()
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self):
+            arrived.put(ET.fromstring(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(202)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Receiver)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}/replies", arrived
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_asynchronous_answer_goes_to_reply_to(imnot_session, replies):
+    address, arrived = replies
+    imnot_session.use_global("kestrelpms", "update-rates")
+
+    acknowledgement = httpx.post(
+        f"{imnot_session.base_url}/kestrelpms/soap",
+        content=f'<s:Envelope xmlns:s="{SOAP}" xmlns:a="{WSA}"><s:Header><a:MessageID>urn:uuid:m-1</a:MessageID>'
+        f"<a:ReplyTo><a:Address>{address}</a:Address></a:ReplyTo></s:Header>"
+        "<s:Body><UpdateRatesRequest/></s:Body></s:Envelope>",
+    )
+    assert (acknowledgement.status_code, acknowledgement.content) == (202, b"")
+
+    answer = arrived.get(timeout=5)
+    assert answer.findtext(f".//{{{WSA}}}RelatesTo") == "urn:uuid:m-1"  # which request it answers

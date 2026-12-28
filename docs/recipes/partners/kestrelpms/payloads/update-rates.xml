@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsa="http://www.w3.org/2005/08/addressing">
+  <soap:Header>
+    <wsa:RelatesTo>{{body.Envelope.Header.MessageID}}</wsa:RelatesTo>
+  </soap:Header>
+  <soap:Body>
+    <UpdateRatesResponse xmlns="urn:kestrel"><Success/></UpdateRatesResponse>
+  </soap:Body>
+</soap:Envelope>

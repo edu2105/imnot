@@ -10,8 +10,10 @@ Responsibilities:
 - Expose `make_fire_handler`: an admin route that sends the webhook on demand, with no submit.
 
 Config fields (all under `response:` in the endpoint YAML):
-    callback_url_field    — body JSON field that contains the callback URL (mutually exclusive with header)
+    callback_url_field    — body field, or a path into it (XML too), that contains the callback URL (mutually
+                            exclusive with header)
     callback_url_header   — request header that contains the callback URL (mutually exclusive with field)
+    body, headers         — what the submit answers, templated; without `body`, {"request_id": …}
     callback_method       — HTTP method for the outbound call (default: POST)
     callback_delay_seconds — seconds to wait before firing (default: 0)
     callback_headers      — extra headers, templated ({{request_id}}, {{body.x}}); a header whose
@@ -38,18 +40,21 @@ import httpx
 from fastapi import BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
-from imnot.engine.bodies import read_body, text_body
+from imnot.engine.bodies import body_response, read_body, text_body
 from imnot.engine.egress import CallbackPolicy
 from imnot.engine.errors import validation_error_response
 from imnot.engine.metrics import Metrics, get_metrics
 from imnot.engine.patterns import no_payload_response
 from imnot.engine.session_store import SessionStore
 from imnot.engine.signing import signature_headers
-from imnot.engine.templating import has_placeholders, render, request_context
+from imnot.engine.templating import has_placeholders, lookup, render, request_context
 from imnot.engine.validator import validate_request
 from imnot.loader.yaml_loader import DatapointDef, EndpointDef
 
 logger = logging.getLogger(__name__)
+
+# WS-Addressing values that mean "no address", such as …/addressing/anonymous in ReplyTo.
+_WS_ADDRESSING = ("http://www.w3.org/2005/08/addressing/", "http://schemas.xmlsoap.org/ws/2004/08/addressing/")
 
 
 def delivery_config(response: dict[str, Any]) -> dict[str, Any]:
@@ -107,6 +112,8 @@ def make_push_handler(
         # Extract callback URL from body or header
         if callback_url_field:
             callback_url: Any = parsed_body.get(callback_url_field)
+            if callback_url is None:  # a path: Envelope.Header.ReplyTo.Address
+                callback_url = lookup({"body": parsed_body}, f"body.{callback_url_field}")
             if not callback_url:
                 return JSONResponse(
                     status_code=400,
@@ -124,6 +131,15 @@ def make_push_handler(
                     status_code=400,
                     content={"detail": f"Missing required header '{callback_url_header}'"},
                 )
+
+        if callback_url.startswith(_WS_ADDRESSING):
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": f"'{callback_url}' is not an address: it asks for the answer in this same response. "
+                    "For those requests use a 'fetch' or 'static' datapoint, with 'match:' if they share the path"
+                },
+            )
 
         policy: CallbackPolicy = getattr(request.app.state, "callback_policy", None) or CallbackPolicy()
         problem = await policy.problem(callback_url)
@@ -143,6 +159,7 @@ def make_push_handler(
             callback_method=callback_method,
         )
 
+        context = request_context(request, parsed_body, request_id=push_uuid)
         background_tasks.add_task(
             fire_callback,
             store=store,
@@ -152,13 +169,17 @@ def make_push_handler(
             callback_url=callback_url,
             callback_method=callback_method,
             delay=callback_delay,
-            context=request_context(request, parsed_body, request_id=push_uuid),
+            context=context,
             delivery=delivery,
             policy=policy,
             metrics=get_metrics(request.app),
         )
 
-        return JSONResponse(status_code=status_code, content={"request_id": push_uuid})
+        headers = {k: v for k, v in render(endpoint.response.get("headers") or {}, context).items() if v is not None}
+        body = render(endpoint.response.get("body", {"request_id": push_uuid}), context)
+        if body in (None, ""):  # an acknowledgement with nothing in it
+            return Response(status_code=status_code, headers={k: str(v) for k, v in headers.items()})
+        return body_response(status_code, body, headers)
 
     handler.__name__ = f"callback_submit_{partner}_{dp_name}"
     return handler

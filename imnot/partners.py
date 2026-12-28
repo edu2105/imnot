@@ -150,7 +150,7 @@ _UNMANAGED_RESPONSE_KEYS = {
     "callback_signature",
     "callback_retries",
 }
-_UNMANAGED_RESPONSE_KEYS_BY_PATTERN = {"polling": {"body"}}  # the form only edits a static body
+_UNMANAGED_RESPONSE_KEYS_BY_PATTERN = {"polling": {"body"}, "callback": {"body"}}  # the form only edits a static body
 _SUBMIT_KEYS = {"generates_id", "id_header", "id_header_value", "id_body_field"}  # the form has them in step 1 only
 
 

@@ -155,7 +155,7 @@ def _consumer_body(dp: DatapointDef, ep: EndpointDef) -> dict[str, Any] | None:
     """Return a pre-filled body for consumer endpoints where imnot knows the shape."""
     if dp.pattern == "callback":
         field: str | None = ep.response.get("callback_url_field")
-        if field:
+        if field and "." not in field:  # a path is usually one into XML
             return {field: "http://your-service/webhook"}
     return None
 
