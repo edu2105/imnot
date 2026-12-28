@@ -40,6 +40,7 @@ from imnot.config import UIConfig
 from imnot.engine.bodies import parse_payload
 from imnot.engine.entities import generate, merge_payload
 from imnot.engine.faults import with_faults
+from imnot.engine.matching import Variant, make_dispatcher
 from imnot.engine.metrics import get_metrics
 from imnot.engine.patterns.async_ import make_async_handlers
 from imnot.engine.patterns.fetch import make_fetch_handler
@@ -107,7 +108,7 @@ def register_routes(
     configs: dict[tuple, dict[str, Any]] = {}
     paginated_config_refs: dict[tuple, list] = {}
 
-    # Maps (METHOD, path) → "partner/datapoint" for every registered consumer route.
+    # Maps (METHOD, EndpointDef.route) → "partner/datapoint" for every registered consumer route.
     # Used both for duplicate-prevention at startup (raises ValueError on collision)
     # and for the reload endpoint (skips already-claimed routes).
     registered_routes: dict[tuple[str, str], str] = {}
@@ -122,6 +123,8 @@ def register_routes(
     app.state.partners_dir = partners_dir
     app.state.base_url = base_url
     app.state.registered_routes = registered_routes
+    # (METHOD, path) shared by several endpoints with `match:` → its variants by route, see engine/matching.py
+    app.state.variants = {}
     # Stateless mode only: partner.yaml texts created or edited through the admin API, by partner name
     # (None = deleted). They win over the files in partners_dir until a reload or a restart.
     app.state.memory_partners = {}
@@ -241,20 +244,26 @@ def _register_admin_auth_middleware(app: FastAPI, admin_key: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _check_route_collision(
-    method: str,
-    path: str,
-    partner: str,
-    datapoint: str,
-    registered_routes: dict[tuple[str, str], str],
-) -> None:
-    """Raise ValueError if (method, path) is already claimed by another partner/datapoint."""
-    key = (method.upper(), path)
-    owner = registered_routes.get(key)
-    if owner is not None and owner != f"{partner}/{datapoint}":
+def _check_route_collision(app: FastAPI, endpoint: EndpointDef, owner: str) -> None:
+    """Raise ValueError if another partner or datapoint already answers the requests of *endpoint*.
+
+    Endpoints with ``match:`` share a method and path, but only inside one partner.
+    """
+    method, path = endpoint.method.upper(), endpoint.path
+    registered: dict[tuple[str, str], str] = app.state.registered_routes
+    variants: dict[str, Variant] = app.state.variants.get((method, path), {})
+    other = registered.get((method, endpoint.route))
+    if other is None and endpoint.variant is None:
+        other = next((v.owner for v in variants.values()), None)
+    elif other is None:
+        partner = owner.split("/", 1)[0]
+        other = registered.get((method, path)) or next(
+            (v.owner for v in variants.values() if v.owner.split("/", 1)[0] != partner), None
+        )
+    if other is not None and other != owner:
         raise ValueError(
-            f"Route conflict: {method.upper()} {path} is already registered by "
-            f"'{owner}'. Cannot register it for '{partner}/{datapoint}'."
+            f"Route conflict: {method} {endpoint.route} is already registered by '{other}'. "
+            f"Cannot register it for '{owner}'."
         )
 
 
@@ -281,42 +290,49 @@ def _register_consumer_routes(
         path, method = endpoint.path, endpoint.method
         handler = with_faults(handler, endpoint, app.state.fault_counters)
         scope = f"{method.upper()} {path}"
-        rules = parse_rules(endpoint.rate_limit, scope, scope) if endpoint.rate_limit else []
+        own = f"{method.upper()} {endpoint.route}"
+        rules = parse_rules(endpoint.rate_limit, own, own) if endpoint.rate_limit else []
         handler = with_rate_limits(
             handler, partner.partner, scope, partner_rules + rules, limiter, cost=endpoint.rate_limit_cost
         )
+        if endpoint.variant is not None:
+            variants = app.state.variants.setdefault((method.upper(), path), {})
+            variants[endpoint.route] = Variant(owner, endpoint.match, handler)
+            if len(variants) > 1:
+                return  # its route is there already
+            handler = make_dispatcher(variants)
         app.add_api_route(path, handler, methods=[method])
         if path != "/":
             app.add_api_route(path + "/", handler, methods=[method], include_in_schema=False)
 
     if datapoint.pattern == "oauth":
         for endpoint in datapoint.endpoints:
-            if (endpoint.method.upper(), endpoint.path) in known:
+            if (endpoint.method.upper(), endpoint.route) in known:
                 continue
-            _check_route_collision(endpoint.method, endpoint.path, partner.partner, datapoint.name, registered_routes)
+            _check_route_collision(app, endpoint, owner)
             handler = make_oauth_handler(endpoint)
             _add(endpoint, handler)
-            registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
+            registered_routes[(endpoint.method.upper(), endpoint.route)] = owner
             logger.debug("Registered oauth route %s %s", endpoint.method, endpoint.path)
 
     elif datapoint.pattern == "static":
         for endpoint in datapoint.endpoints:
-            if (endpoint.method.upper(), endpoint.path) in known:
+            if (endpoint.method.upper(), endpoint.route) in known:
                 continue
-            _check_route_collision(endpoint.method, endpoint.path, partner.partner, datapoint.name, registered_routes)
+            _check_route_collision(app, endpoint, owner)
             handler = make_static_handler(partner.partner, datapoint.name, endpoint, configs)
             _add(endpoint, handler)
-            registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
+            registered_routes[(endpoint.method.upper(), endpoint.route)] = owner
             logger.debug("Registered static route %s %s", endpoint.method, endpoint.path)
 
     elif datapoint.pattern == "fetch":
         for endpoint in datapoint.endpoints:
-            if (endpoint.method.upper(), endpoint.path) in known:
+            if (endpoint.method.upper(), endpoint.route) in known:
                 continue
-            _check_route_collision(endpoint.method, endpoint.path, partner.partner, datapoint.name, registered_routes)
+            _check_route_collision(app, endpoint, owner)
             handler = make_fetch_handler(partner.partner, datapoint, endpoint, store)
             _add(endpoint, handler)
-            registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
+            registered_routes[(endpoint.method.upper(), endpoint.route)] = owner
             logger.debug("Registered fetch route %s %s", endpoint.method, endpoint.path)
 
     elif datapoint.pattern == "polling":
@@ -328,11 +344,11 @@ def _register_consumer_routes(
         )
         for step_num, handler in handlers.items():
             endpoint = step_map[step_num]
-            if (endpoint.method.upper(), endpoint.path) in known:
+            if (endpoint.method.upper(), endpoint.route) in known:
                 continue
-            _check_route_collision(endpoint.method, endpoint.path, partner.partner, datapoint.name, registered_routes)
+            _check_route_collision(app, endpoint, owner)
             _add(endpoint, handler)
-            registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
+            registered_routes[(endpoint.method.upper(), endpoint.route)] = owner
             logger.debug(
                 "Registered polling step %d route %s %s",
                 step_num,
@@ -342,25 +358,25 @@ def _register_consumer_routes(
 
     elif datapoint.pattern == "callback":
         for endpoint in datapoint.endpoints:
-            if (endpoint.method.upper(), endpoint.path) in known:
+            if (endpoint.method.upper(), endpoint.route) in known:
                 continue
-            _check_route_collision(endpoint.method, endpoint.path, partner.partner, datapoint.name, registered_routes)
+            _check_route_collision(app, endpoint, owner)
             handler = make_push_handler(partner.partner, datapoint, endpoint, store)
             _add(endpoint, handler)
-            registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
+            registered_routes[(endpoint.method.upper(), endpoint.route)] = owner
             logger.debug("Registered callback route %s %s", endpoint.method, endpoint.path)
 
     elif datapoint.pattern == "paginated":
         for endpoint in datapoint.endpoints:
-            if (endpoint.method.upper(), endpoint.path) in known:
+            if (endpoint.method.upper(), endpoint.route) in known:
                 continue
-            _check_route_collision(endpoint.method, endpoint.path, partner.partner, datapoint.name, registered_routes)
-            ref_key = (partner.partner, datapoint.name, endpoint.method.upper(), endpoint.path)
+            _check_route_collision(app, endpoint, owner)
+            ref_key = (partner.partner, datapoint.name, endpoint.method.upper(), endpoint.route)
             pagination_ref: list[dict] = [datapoint.pagination or {}]
             paginated_config_refs[ref_key] = pagination_ref
             handler = make_paginated_handler(partner.partner, datapoint, endpoint, store, default_limit, pagination_ref)
             _add(endpoint, handler)
-            registered_routes[(endpoint.method.upper(), endpoint.path)] = owner
+            registered_routes[(endpoint.method.upper(), endpoint.route)] = owner
             logger.debug("Registered paginated route %s %s", endpoint.method, endpoint.path)
 
 
@@ -410,6 +426,12 @@ def _unregister_routes(app: FastAPI, route_keys: set[tuple[str, str]], admin_dps
         canonical = path[:-1] if path.endswith("/") and path != "/" else path
         return any((m, path) in route_keys or (m, canonical) in route_keys for m in methods)
 
+    for (method, path), variants in list(app.state.variants.items()):
+        for route in [r for r in variants if (method, r) in route_keys]:
+            del variants[route]
+        if not variants:
+            del app.state.variants[(method, path)]
+            route_keys = route_keys | {(method, path)}
     app.router.routes[:] = [r for r in app.router.routes if not _belongs(r)]
     for key in route_keys:
         registered.pop(key, None)
@@ -853,6 +875,7 @@ def _register_infra_routes(
                         "method": ep.method,
                         "path": ep.path,
                         "step": ep.step,
+                        "when": ep.variant,  # which requests it answers, on a path shared with `match:`
                         "requests_per_minute": ep.rate_limit.get("requests_per_minute")
                         if isinstance(ep.rate_limit, dict)
                         else None,
@@ -929,7 +952,7 @@ def _register_infra_routes(
 
         # Unregister what the YAML no longer defines, so a deleted fixture stops answering.
         wanted = {
-            (ep.method.upper(), ep.path): f"{p.partner}/{dp.name}"
+            (ep.method.upper(), ep.route): f"{p.partner}/{dp.name}"
             for p in new_partners
             for dp in p.datapoints
             for ep in dp.endpoints
@@ -939,6 +962,13 @@ def _register_infra_routes(
             for key, owner in registered.items()
             if wanted.get(key) != owner and owner.split("/", 1)[0] not in kept_names
         }
+        # The first match in the file wins: when a shared route changed, register all of it again, in order.
+        for (method, path), variants in request.app.state.variants.items():
+            order = [route for (m, route) in wanted if m == method and route.startswith(f"{path} when ")]
+            if order != list(variants):
+                stale |= {
+                    (method, route) for route, v in variants.items() if v.owner.split("/", 1)[0] not in kept_names
+                }
         wanted_admin = {
             (p.partner, dp.name) for p in new_partners for dp in p.datapoints if dp.pattern in PAYLOAD_PATTERNS
         }
@@ -953,21 +983,21 @@ def _register_infra_routes(
                 # Hot-swap static response configs for already-registered routes
                 if dp.pattern == "static":
                     for ep in dp.endpoints:
-                        key = (partner.partner, dp.name, ep.method.upper(), ep.path)
+                        key = (partner.partner, dp.name, ep.method.upper(), ep.route)
                         if key in configs:
                             configs[key] = ep.response
-                            updated.append(f"{ep.method.upper()} {ep.path}")
+                            updated.append(f"{ep.method.upper()} {ep.route}")
 
                 # Hot-swap paginated pagination config for already-registered routes
                 if dp.pattern == "paginated":
                     for ep in dp.endpoints:
-                        ref_key = (partner.partner, dp.name, ep.method.upper(), ep.path)
+                        ref_key = (partner.partner, dp.name, ep.method.upper(), ep.route)
                         if ref_key in paginated_config_refs:
                             paginated_config_refs[ref_key][0] = dp.pagination or {}
-                            updated.append(f"{ep.method.upper()} {ep.path}")
+                            updated.append(f"{ep.method.upper()} {ep.route}")
 
                 # Register brand-new consumer routes (new partners or new datapoints)
-                new_eps = [ep for ep in dp.endpoints if (ep.method.upper(), ep.path) not in registered]
+                new_eps = [ep for ep in dp.endpoints if (ep.method.upper(), ep.route) not in registered]
                 if new_eps:
                     try:
                         _register_consumer_routes(
@@ -982,7 +1012,7 @@ def _register_infra_routes(
                             request.app.state.default_limit,
                         )
                         for ep in new_eps:
-                            added.append(f"{ep.method.upper()} {ep.path}")
+                            added.append(f"{ep.method.upper()} {ep.route}")
                     except ValueError as exc:
                         conflicts.append(str(exc))
 
@@ -1039,19 +1069,19 @@ def _register_infra_routes(
             # Hot-swap static response configs for already-registered routes
             if dp.pattern == "static":
                 for ep in dp.endpoints:
-                    key = (partner.partner, dp.name, ep.method.upper(), ep.path)
+                    key = (partner.partner, dp.name, ep.method.upper(), ep.route)
                     if key in configs_:
                         configs_[key] = ep.response
 
             # Hot-swap paginated pagination config for already-registered routes
             if dp.pattern == "paginated":
                 for ep in dp.endpoints:
-                    ref_key = (partner.partner, dp.name, ep.method.upper(), ep.path)
+                    ref_key = (partner.partner, dp.name, ep.method.upper(), ep.route)
                     if ref_key in paginated_config_refs_:
                         paginated_config_refs_[ref_key][0] = dp.pagination or {}
 
             # Register brand-new consumer routes
-            new_eps = [ep for ep in dp.endpoints if (ep.method.upper(), ep.path) not in registered_]
+            new_eps = [ep for ep in dp.endpoints if (ep.method.upper(), ep.route) not in registered_]
             if new_eps:
                 try:
                     _register_consumer_routes(
@@ -1066,7 +1096,7 @@ def _register_infra_routes(
                         app_.state.default_limit,
                     )
                     for ep in new_eps:
-                        added.append(f"{ep.method.upper()} {ep.path}")
+                        added.append(f"{ep.method.upper()} {ep.route}")
                 except ValueError as exc:
                     conflicts.append(str(exc))
 

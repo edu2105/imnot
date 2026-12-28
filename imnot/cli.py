@@ -648,12 +648,13 @@ def _check_partners(partners_dir: Path) -> list[tuple[str, int, list[str]]]:
         problems.extend(payload_problems)
         for dp in partner.datapoints:
             for ep in dp.endpoints:
-                key = (ep.method, ep.path)
                 owner = f"{partner.partner}/{dp.name}"
-                if key in seen_routes and seen_routes[key] != owner:
-                    other = seen_routes[key]
-                    problems.append(f"Route conflict: {ep.method} {ep.path} is already defined by '{other}'")
-                seen_routes.setdefault(key, owner)
+                other = seen_routes.setdefault((ep.method, ep.route), owner)
+                first = seen_routes.setdefault((ep.method, ep.path), owner)
+                if ep.variant is None or first.split("/", 1)[0] != partner.partner:
+                    other = first  # endpoints with `match:` share a path, but only inside one partner
+                if other != owner:
+                    problems.append(f"Route conflict: {ep.method} {ep.route} is already defined by '{other}'")
         results.append((label, len(partner.datapoints), problems))
     return results
 
@@ -755,7 +756,7 @@ def routes(partners_dir: str) -> None:
         click.echo(f"  {'CONSUMER ENDPOINTS':}")
         for dp in partner.datapoints:
             for ep in dp.endpoints:
-                click.echo(f"    {ep.method:<7} {ep.path}  [{dp.pattern}]")
+                click.echo(f"    {ep.method:<7} {ep.route}  [{dp.pattern}]")
 
         payload_dps = [dp for dp in partner.datapoints if dp.pattern in PAYLOAD_PATTERNS]
         if payload_dps:
@@ -879,7 +880,7 @@ def generate(file_path: str, partners_dir: str, dry_run: bool, json_output: bool
     for dp in partner.datapoints:
         for ep in dp.endpoints:
             tag = dp.pattern if ep.step is None else f"{dp.pattern} step {ep.step}"
-            click.echo(f"  {ep.method:<7} {ep.path:<45} [{tag}]")
+            click.echo(f"  {ep.method:<7} {ep.route:<45} [{tag}]")
 
     if payload_dps:
         click.echo()

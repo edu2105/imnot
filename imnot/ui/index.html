@@ -2444,7 +2444,7 @@ img, svg {
 
       var epOptions = endpoints.map(function (ep) {
         return '<option value="' + escHtml(ep.method + ' ' + ep.path) + '">'
-          + escHtml(ep.method + ' ' + ep.path)
+          + escHtml(ep.method + ' ' + ep.path + (ep.when ? ' when ' + ep.when : ''))
           + (ep.step !== null && ep.step !== undefined ? ' (step ' + ep.step + ')' : '')
           + '</option>';
       }).join('');

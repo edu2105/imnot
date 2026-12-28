@@ -72,6 +72,8 @@ def is_mock_path(path: str) -> bool:
 def route_owner(scope: Scope) -> tuple[str | None, str | None]:
     """``(partner, datapoint)`` of the mock route that handled *scope*, or ``(None, None)``. Call after the app ran."""
     app: Any = scope.get("app")
+    if (shared := scope.get("imnot.owner")) is not None:  # set by engine/matching.py
+        return tuple(shared.split("/", 1))
     route_path: str | None = getattr(scope.get("route"), "path", None)
     if route_path is None or app is None:
         return None, None

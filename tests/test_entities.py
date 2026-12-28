@@ -221,3 +221,21 @@ def test_a_builder_save_keeps_the_entities():
     new = yaml.safe_load(_YAML)
     del new["entities"]
     assert parse_partner_yaml(merge_unmanaged_fields(_YAML, yaml.safe_dump(new))).entities == {"reservation": ENTITY}
+
+
+def test_values_are_escaped_inside_an_xml_payload():
+    partner = parse_partner_yaml(
+        """\
+partner: xco
+datapoints:
+  - name: doc
+    pattern: fetch
+    endpoints: [{method: GET, path: /xco/doc, response: {status: 200}}]
+entities:
+  booking:
+    values: {id: "R-1", guest: Ana, nights: 2}
+    payloads: {doc: '<R id="{{id}}" n="{{nights}}">{{guest}} {{request_id}}</R>'}
+"""
+    )
+    item = generate(partner.entities["booking"], "s", {"guest": "Smith & <Sons>"})
+    assert item.payloads["doc"] == '<R id="R-1" n="2">Smith &amp; &lt;Sons&gt; {{request_id}}</R>'

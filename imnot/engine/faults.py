@@ -5,7 +5,7 @@ Applied as a wrapper around every consumer handler at registration time (``with_
 six patterns get it the same way. Order on each request: delay, then the simulated failure, then
 the normal handler (which runs ``rate_limit:`` and ``validate:`` itself).
 
-``fail.first_n`` counts calls per ``(method, path, session)`` in memory (``app.state.fault_counters``);
+``fail.first_n`` counts calls per ``(method, route, session)`` in memory (``app.state.fault_counters``);
 ``DELETE /imnot/admin/faults`` or a restart resets it.
 At most ``limits.MAX_COUNTERS`` keys are kept. Like ``validate:`` and ``rate_limit:``, the
 config is captured when the route is registered: editing it needs a restart.
@@ -38,7 +38,7 @@ def with_faults(handler: Callable, endpoint: EndpointDef, counters: dict[tuple, 
         if fail:
             request = kwargs["request"]
             first_n = fail.get("first_n")
-            key = (endpoint.method, endpoint.path, request.headers.get("X-Imnot-Session"))
+            key = (endpoint.method, endpoint.route, request.headers.get("X-Imnot-Session"))
             calls = count_call(counters, key)  # bounded: any X-Imnot-Session value makes a new key
             if first_n is None or calls < first_n:
                 headers = {str(k): str(v) for k, v in (fail.get("headers") or {}).items()}

@@ -104,6 +104,7 @@ endpoints:
 | `step` | Polling only | A whole number, different for every endpoint of the datapoint |
 | `response` | Yes | At minimum must contain `status` |
 | `validate` | No | Request validation rules — see [Request validation](#request-validation) section |
+| `match` | No | Which requests it answers, when several endpoints share the path — see [One URL for several messages](#one-url-for-several-messages-match) |
 | `delay_ms` | No | Add latency to every response of this endpoint — see [Failures and latency](#failures-and-latency) |
 | `fail` | No | Return a simulated error instead of the normal response — see [Failures and latency](#failures-and-latency) |
 | `rate_limit` | No | One or more limits, enforced or only checked — see [Rate limiting](#rate-limiting) section |
@@ -1042,6 +1043,45 @@ response:
 
 ---
 
+## One URL for several messages (`match:`)
+
+Some APIs have a single URL, and the message says what to do: SOAP, HTNG, JSON-RPC. Write one datapoint per message,
+all with the same path, and tell each which requests it answers:
+
+```yaml
+- name: create-reservation
+  pattern: static
+  endpoints:
+    - method: POST
+      path: /kestrelpms/soap
+      match: body.Envelope.Body.CreateReservationRequest
+      response: {status: 200, body: <Created/>}
+
+- name: get-reservation
+  pattern: fetch                        # any pattern
+  endpoints:
+    - method: POST
+      path: /kestrelpms/soap
+      match: body.Envelope.Body.GetReservationRequest
+      response: {status: 200}
+```
+
+| `match:` | It answers when… |
+|---|---|
+| `body.Envelope.Body.CreateReservationRequest` | That is in the request |
+| `[body.order, headers.X-Version]` | All of them are |
+| `{headers.SOAPAction: "urn:create"}` | It has that value. Quotes around the value in the request do not matter |
+| `{body.type: [created, updated]}` | It has one of those values |
+
+- Look in `body.`, `headers.`, `query.` or `path.`, with the names of [templating](#response-templating) and, for XML,
+  of [XML requests](#xml-and-other-text).
+- The first one in the file that matches answers. One with no `match:` answers the rest, wherever it is in the file.
+  Without one, a message nobody matches gets a `404` that lists what would.
+- Each keeps its own payload, failures and rate limit, and the request journal says which one answered.
+- The endpoints that share a path must be of the same partner.
+
+---
+
 ## XML and other text
 
 Text that starts with `<` is XML. imnot sends it exactly as written, as `application/xml`, wherever a JSON payload or
@@ -1409,7 +1449,7 @@ Run `imnot validate` to check all of this automatically. Unknown keys (usually t
 - [ ] The `pagination:` block contains only recognized keys: `style`, `items_field`, `total_field`, `has_more_field`, `next_offset_field`, `cursor_field`, `cursor_ttl_seconds`, `page_param`, `size_param`, `next_url_field`, `previous_url_field`, `total_pages`
 - [ ] The payload uploaded for a `paginated` datapoint is a JSON array (not an object)
 - [ ] All `response` blocks are nested inside their endpoint, not at the datapoint level
-- [ ] No two endpoints across the whole file share the same `method` + `path` combination
+- [ ] No two endpoints across the whole file share the same `method` + `path` combination, unless a [`match:`](#one-url-for-several-messages-match) tells them apart
 - [ ] No endpoint in this file shares `method` + `path` with an endpoint in any other partner file — imnot enforces this at startup and will refuse to start if a conflict is detected
 - [ ] If `validate:` is declared on an endpoint, only `body`, `query`, and `headers` are valid top-level keys — unknown keys raise an error at startup
 - [ ] Field rules under `validate:` use only recognized attributes: `required`, `type`, `allowed`, `pattern`, `min`, `max` — unknown attributes raise an error at startup

@@ -20,6 +20,7 @@ import yaml
 
 from imnot.engine.bodies import parse_payload
 from imnot.engine.entities import Entity, parse_entities
+from imnot.engine.matching import DEFAULT, describe, parse_match
 from imnot.engine.rate_rules import RateRule, cost_problem, parse_rules
 from imnot.engine.signing import signature_problem
 
@@ -64,6 +65,7 @@ _ENDPOINT_KEYS = {
     "rate_limit_cost",
     "delay_ms",
     "fail",
+    "match",
 }
 _FAIL_KEYS = {"status", "body", "headers", "first_n"}
 MAX_DELAY_MS = 60_000
@@ -125,6 +127,13 @@ class EndpointDef:
     delay_ms: int | None = None  # added latency before every response (see engine/faults.py)
     fail: dict[str, Any] | None = None  # simulated failure block; None when absent
     rate_limit_cost: int | str = 1  # weight in rules with unit: cost; or where to read it (query.limit)
+    match: dict[str, list[str] | None] | None = None  # which requests it answers, see engine/matching.py
+    variant: str | None = None  # set when it shares its method and path with others: `match` as text
+
+    @property
+    def route(self) -> str:
+        """The path, and which requests it answers when that is not all of them. Unique for a method."""
+        return self.path if self.variant is None else f"{self.path} when {self.variant}"
 
 
 @dataclass
@@ -445,6 +454,12 @@ def _parse_endpoint(
     raw_rate_limit = raw.get("rate_limit")
     if raw_rate_limit is not None:
         _validate_rate_limits(raw_rate_limit, where, f"{method.upper()} {path}")
+    match = raw.get("match")
+    if match is not None:
+        try:
+            match = parse_match(match)
+        except ValueError as exc:
+            raise ValueError(f"{where}: {exc}") from None
     cost = raw.get("rate_limit_cost", 1)
     if cost_problem(cost):
         raise ValueError(
@@ -462,6 +477,7 @@ def _parse_endpoint(
         delay_ms=delay_ms,
         fail=fail,
         rate_limit_cost=cost,
+        match=match,
     )
 
 
@@ -576,6 +592,22 @@ def _parse_datapoint(raw: dict[str, Any], partner: str, warns: list[str] | None 
     )
 
 
+def _name_variants(endpoints: list[EndpointDef], partner: str) -> None:
+    """Set ``variant`` in the endpoints whose method and path are shared through ``match:``."""
+    shared = {(ep.method, ep.path) for ep in endpoints if ep.match}
+    seen: set[tuple[str, str]] = set()
+    for ep in endpoints:
+        if (ep.method, ep.path) not in shared:
+            continue
+        ep.variant = describe(ep.match) if ep.match else DEFAULT
+        if (ep.method, ep.route) in seen:
+            raise ValueError(
+                f"Partner '{partner}': two endpoints answer {ep.method} {ep.route}. Only one can have the same "
+                "'match', and only one can have none"
+            )
+        seen.add((ep.method, ep.route))
+
+
 def _parse_partner(raw: Any, source_path: Path, strict: bool = False) -> PartnerDef:
     if not isinstance(raw, dict):
         raise ValueError(f"Partner YAML at {source_path} must be a YAML mapping with a 'partner' key")
@@ -592,6 +624,7 @@ def _parse_partner(raw: Any, source_path: Path, strict: bool = False) -> Partner
     warns: list[str] = []
     _check_unknown_keys(raw, _PARTNER_KEYS, f"Partner '{partner}'", warns)
     datapoints = [_parse_datapoint(dp, partner, warns) for dp in raw_datapoints]
+    _name_variants([ep for dp in datapoints for ep in dp.endpoints], partner)
     rate_limits = raw.get("rate_limits")
     if rate_limits is not None:
         endpoints = {f"{ep.method} {ep.path}" for dp in datapoints for ep in dp.endpoints}

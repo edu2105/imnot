@@ -1,0 +1,50 @@
+# Recipe: SOAP with a single URL, HTNG style. What is inside <Body> says which operation it is.
+# One datapoint per message, all on the same path: `match:` says which one each of them answers.
+partner: kestrelpms
+description: Property management system behind one SOAP endpoint (fictional)
+
+datapoints:
+  - name: create-reservation
+    pattern: static
+    endpoints:
+      - method: POST
+        path: /kestrelpms/soap
+        match: body.Envelope.Body.CreateReservationRequest      # namespace prefixes are left out
+        response:
+          status: 200
+          headers: {Content-Type: text/xml; charset=utf-8}
+          body: |
+            <?xml version="1.0" encoding="UTF-8"?>
+            <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+              <soap:Body>
+                <CreateReservationResponse xmlns="urn:kestrel" EchoToken="{{body.Envelope.Body.CreateReservationRequest.@EchoToken}}">
+                  <Success/>
+                </CreateReservationResponse>
+              </soap:Body>
+            </soap:Envelope>
+
+  - name: get-reservation                    # a payload: each test can set its own answer
+    pattern: fetch
+    endpoints:
+      - method: POST
+        path: /kestrelpms/soap
+        match: body.Envelope.Body.GetReservationRequest
+        response:
+          status: 200
+          headers: {Content-Type: text/xml; charset=utf-8}
+
+  - name: anything-else                      # with no `match:`, it answers the messages above do not
+    pattern: static
+    endpoints:
+      - method: POST
+        path: /kestrelpms/soap
+        response:
+          status: 500
+          headers: {Content-Type: text/xml; charset=utf-8}
+          body: |
+            <?xml version="1.0" encoding="UTF-8"?>
+            <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+              <soap:Body>
+                <soap:Fault><faultcode>soap:Client</faultcode><faultstring>Unknown message</faultstring></soap:Fault>
+              </soap:Body>
+            </soap:Envelope>

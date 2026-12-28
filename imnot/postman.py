@@ -148,7 +148,7 @@ def _consumer_request(dp: DatapointDef, ep: EndpointDef) -> dict[str, Any]:
     if body:
         request["body"] = body
 
-    return {"name": f"{ep.method} {ep.path}", "request": request}
+    return {"name": f"{ep.method} {ep.route}", "request": request}
 
 
 def _consumer_body(dp: DatapointDef, ep: EndpointDef) -> dict[str, Any] | None:
