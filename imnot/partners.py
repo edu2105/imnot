@@ -86,7 +86,7 @@ def dropped_fields(old_yaml: str, new_yaml: str) -> list[str]:
 
     Used by the Builder's edit mode, which regenerates partner.yaml from a form that does
     not round-trip every field. Only removals count, not changed values. Datapoints are
-    matched by name and endpoints by ``(method, path, step)``, falling back to position;
+    matched by name and endpoints by ``(method, path, step, match)``, falling back to position;
     a datapoint missing from *new_yaml* is treated as removed on purpose, not as a drop.
     """
     old = yaml.safe_load(old_yaml)
@@ -121,7 +121,7 @@ def dropped_fields(old_yaml: str, new_yaml: str) -> list[str]:
 
 
 def _endpoint_key(ep: dict) -> tuple:
-    return (str(ep.get("method", "")).upper(), ep.get("path"), ep.get("step"))
+    return (str(ep.get("method", "")).upper(), ep.get("path"), ep.get("step"), repr(ep.get("match")))
 
 
 def _diff_keys(old: dict, new: dict, where: str, out: list[str], skip: set[str] = frozenset()) -> None:
@@ -140,7 +140,7 @@ def _diff_keys(old: dict, new: dict, where: str, out: list[str], skip: set[str] 
 # Everything else is the form's to decide, so a field the user removed in the form stays removed.
 _UNMANAGED_DATAPOINT_KEYS = {"description", "webhook"}
 _UNMANAGED_PARTNER_KEYS = {"rate_limits", "entities"}
-_UNMANAGED_ENDPOINT_KEYS = {"validate", "delay_ms", "fail", "rate_limit_cost"}
+_UNMANAGED_ENDPOINT_KEYS = {"validate", "delay_ms", "fail", "rate_limit_cost", "match"}
 _UNMANAGED_RESPONSE_KEYS = {
     "headers",
     "payload_by",

@@ -45,7 +45,7 @@ def make_static_handler(
     Validation rules are closure-captured at construction time and are not
     hot-reloadable (a restart is required to pick up validate: changes).
     """
-    key = (partner_name, dp_name, endpoint.method.upper(), endpoint.path)
+    key = (partner_name, dp_name, endpoint.method.upper(), endpoint.route)
     configs[key] = endpoint.response
     validate_rules = endpoint.validate
 
