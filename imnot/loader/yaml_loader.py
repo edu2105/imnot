@@ -10,7 +10,6 @@ Responsibilities:
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 from dataclasses import dataclass, field
@@ -19,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from imnot.engine.bodies import parse_payload
 from imnot.engine.entities import Entity, parse_entities
 from imnot.engine.rate_rules import RateRule, cost_problem, parse_rules
 from imnot.engine.signing import signature_problem
@@ -70,7 +70,7 @@ MAX_DELAY_MS = 60_000
 _RESPONSE_KEYS: dict[str, set[str]] = {
     "static": {"status", "body", "headers"},
     "oauth": {"status", "token_type", "expires_in"},
-    "fetch": {"status", "payload_by"},
+    "fetch": {"status", "headers", "payload_by"},
     "paginated": {"status"},
     "callback": {
         "status",
@@ -144,7 +144,7 @@ class PartnerDef:
     datapoints: list[DatapointDef]
     source_path: Path  # absolute path to the partner.yaml file
     warnings: list[str] = field(default_factory=list)  # unknown keys found while parsing (see _PARTNER_KEYS)
-    # Global payloads seeded from partners/<partner>/payloads/<datapoint>.json, keyed by datapoint name.
+    # Global payloads seeded from partners/<partner>/payloads/<datapoint>.json or .xml, keyed by datapoint name.
     seed_payloads: dict[str, Any] = field(default_factory=dict)
     rate_limits: list[Any] | None = None  # raw rate_limits block: rules shared by every endpoint
     entities: dict[str, Entity] = field(default_factory=dict)  # generated data, see engine/entities.py
@@ -172,9 +172,9 @@ def payload_shape_error(dp: DatapointDef, payload: Any) -> str | None:
 
 
 def load_payload_files(partner: PartnerDef, payloads_dir: Path) -> tuple[dict[str, Any], list[str]]:
-    """Read ``<payloads_dir>/<datapoint>.json`` files for *partner*.
+    """Read ``<payloads_dir>/<datapoint>.json`` and ``.xml`` files for *partner*.
 
-    Returns ``(payloads, problems)``. A file is skipped (and reported) when its JSON is invalid,
+    Returns ``(payloads, problems)``. A file is skipped (and reported) when it is neither JSON nor XML,
     its name matches no datapoint, the datapoint does not use a payload, or a ``paginated``
     payload is not a JSON array.
     """
@@ -183,7 +183,9 @@ def load_payload_files(partner: PartnerDef, payloads_dir: Path) -> tuple[dict[st
     if not payloads_dir.is_dir():
         return payloads, problems
     by_name = {dp.name: dp for dp in partner.datapoints}
-    for path in sorted(payloads_dir.glob("*.json")):
+    for path in sorted(payloads_dir.iterdir()):
+        if path.suffix not in (".json", ".xml"):
+            continue
         label = f"payloads/{path.name}"
         dp = by_name.get(path.stem)
         if dp is None:
@@ -193,9 +195,12 @@ def load_payload_files(partner: PartnerDef, payloads_dir: Path) -> tuple[dict[st
             problems.append(f"{label}: datapoint '{dp.name}' uses pattern '{dp.pattern}', which takes no payload")
             continue
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (ValueError, UnicodeDecodeError) as exc:
-            problems.append(f"{label}: invalid JSON ({exc})")
+            payload = parse_payload(path.read_bytes())
+        except ValueError as exc:
+            problems.append(f"{label}: invalid {path.suffix[1:].upper()} ({exc})")
+            continue
+        if dp.name in payloads:
+            problems.append(f"{label}: '{dp.name}' also has a payload in payloads/{dp.name}.json; keep one")
             continue
         shape_error = payload_shape_error(dp, payload)
         if shape_error is not None:
@@ -397,6 +402,8 @@ def _parse_endpoint(
     if status is not None and (isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599):
         raise ValueError(f"{where}: 'response.status' must be an HTTP status code between 100 and 599 (got {status!r})")
     _check_unknown_keys(response, _RESPONSE_KEYS[pattern], f"{where} response", warns)
+    if pattern == "fetch" and not isinstance(response.get("headers"), dict | None):
+        raise ValueError(f"{where}: 'response.headers' must be a mapping")
     if pattern == "callback":
         _validate_callback_delivery(response, where)
         has_field, has_header = bool(response.get("callback_url_field")), bool(response.get("callback_url_header"))

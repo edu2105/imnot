@@ -7,6 +7,7 @@ Rules:
 - A string that is exactly one placeholder keeps the value's JSON type (``"{{body.qty}}"`` → ``3``);
   inside a longer string the value is inserted as text.
 - A placeholder whose value is missing renders as ``""`` (or ``null`` when it is the whole string).
+- Inside XML text the value is escaped (``&`` → ``&amp;``).
 - Unknown roots (``{{vary}}``, ``{{anything}}``) are left untouched, so existing bodies that happen
   to contain braces don't change.
 """
@@ -18,6 +19,8 @@ import re
 from typing import Any
 
 from starlette.requests import Request
+
+from imnot.engine.bodies import is_xml, read_body, xml_escape
 
 _PLACEHOLDER = re.compile(r"\{\{\s*(request_id|(?:path|query|headers|body)(?:\.[^\s{}.]+)+)\s*\}\}")
 _MISSING = object()
@@ -43,15 +46,12 @@ def uses_body(value: Any) -> bool:
 
 
 async def render_response(value: Any, request: Request) -> Any:
-    """Render *value* against *request*, parsing the JSON body only if a placeholder needs it."""
+    """Render *value* against *request*, parsing the body only if a placeholder needs it."""
     if not has_placeholders(value):
         return value
     body: Any = None
     if uses_body(value):
-        try:
-            body = await request.json()
-        except Exception:
-            body = None
+        body = await read_body(request)
     return render(value, request_context(request, body))
 
 
@@ -97,10 +97,14 @@ def render(value: Any, context: dict[str, Any]) -> Any:
         found = _lookup(context, whole.group(1))
         return None if found is _MISSING else found
 
+    xml = is_xml(value)
+
     def _sub(match: re.Match[str]) -> str:
         found = _lookup(context, match.group(1))
         if found is _MISSING or found is None:
             return ""
+        if xml:
+            return xml_escape(found)
         return found if isinstance(found, str) else json.dumps(found)
 
     return _PLACEHOLDER.sub(_sub, value)

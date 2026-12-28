@@ -24,6 +24,7 @@ from urllib.parse import quote
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
+from imnot.engine.bodies import body_response, read_body
 from imnot.engine.errors import validation_error_response
 from imnot.engine.limits import count_call
 from imnot.engine.patterns import no_payload_response
@@ -76,10 +77,7 @@ def _make_submit_handler(
         if validate_rules is not None:
             body: Any = None
             if validate_rules.get("body"):
-                try:
-                    body = await request.json()
-                except Exception:
-                    body = None
+                body = await read_body(request)
             errors = validate_request(validate_rules, body, request.query_params, request.headers)
             if errors:
                 return validation_error_response(validate_rules, errors)
@@ -129,7 +127,7 @@ def _make_pending_check(endpoint: EndpointDef) -> Callable[[str], Response | Non
         status = pending.get("status", 202)
         headers = {str(k): str(v) for k, v in (pending.get("headers") or {}).items()}
         if "body" in pending:
-            return JSONResponse(status_code=status, content=pending["body"], headers=headers)
+            return body_response(status, pending["body"], headers)
         return Response(status_code=status, headers=headers)
 
     return check
@@ -172,10 +170,7 @@ def _make_static_handler(
         if validate_rules is not None:
             body: Any = None
             if validate_rules.get("body"):
-                try:
-                    body = await request.json()
-                except Exception:
-                    body = None
+                body = await read_body(request)
             errors = validate_request(validate_rules, body, request.query_params, request.headers)
             if errors:
                 return validation_error_response(validate_rules, errors)
@@ -189,7 +184,7 @@ def _make_static_handler(
                 return pending
         if static_body is not None:
             content = await render_response(static_body, request)
-            return JSONResponse(status_code=status_code, content=content, headers=extra_headers)
+            return body_response(status_code, content, extra_headers)
         return Response(status_code=status_code, headers=extra_headers)
 
     handler.__name__ = f"polling_static_{partner}_{datapoint.name}_{endpoint.step}"
@@ -216,10 +211,7 @@ def _make_fetch_handler(
         if validate_rules is not None:
             body: Any = None
             if validate_rules.get("body"):
-                try:
-                    body = await request.json()
-                except Exception:
-                    body = None
+                body = await read_body(request)
             errors = validate_request(validate_rules, body, request.query_params, request.headers)
             if errors:
                 return validation_error_response(validate_rules, errors)
@@ -244,7 +236,7 @@ def _make_fetch_handler(
         if payload is None:
             return no_payload_response(partner, dp_name, session_id)
 
-        return JSONResponse(status_code=status_code, content=payload)
+        return body_response(status_code, payload, endpoint.response.get("headers"))
 
     handler.__name__ = f"polling_fetch_{partner}_{dp_name}"
     return handler

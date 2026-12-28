@@ -22,7 +22,7 @@ Each partner lives in its own subdirectory:
 partners/
 └── {partner-name}/
     ├── partner.yaml        ← the definition (required)
-    └── payloads/           ← optional: <datapoint>.json files loaded as global payloads
+    └── payloads/           ← optional: <datapoint>.json or .xml files loaded as global payloads
 ```
 
 See [Payload files](#payload-files) for how `payloads/` is loaded.
@@ -180,7 +180,7 @@ The response body and headers can be updated without restarting the server: edit
 | Field | Required | Description |
 |-------|----------|-------------|
 | `status` | Yes | HTTP status code |
-| `body` | Yes, except with `204` or `304` | JSON body to return verbatim (object, array or scalar) |
+| `body` | Yes, except with `204` or `304` | JSON body to return verbatim (object, array or scalar), or [XML](#xml-and-other-text) |
 | `headers` | No | Response headers, e.g. `{X-Partner-Version: "2"}`. Values are sent as strings |
 
 **Example — non-standard token endpoint:**
@@ -230,6 +230,7 @@ Supports session isolation via `X-Imnot-Session`.
 | Field | Required | Description |
 |-------|----------|-------------|
 | `status` | No | HTTP status code (default `200`) |
+| `headers` | No | Response headers, e.g. `{Content-Type: text/xml}` |
 | `payload_by` | No | Name of a path parameter. The payload becomes a map and each value of that parameter gets its own entry (see below) |
 
 **Example:**
@@ -1022,7 +1023,7 @@ data from the request:
 | `{{path.id}}` | A path parameter (any name: `{{path.property_id}}`) |
 | `{{query.lang}}` | A query parameter |
 | `{{headers.X-Trace-Id}}` | A request header (case-insensitive) |
-| `{{body.order.id}}` | A field of the JSON request body; dots go into objects, numbers into lists (`{{body.items.0.sku}}`) |
+| `{{body.order.id}}` | A field of the JSON or [XML](#xml-and-other-text) request body; dots go into objects, numbers into lists (`{{body.items.0.sku}}`) |
 | `{{request_id}}` | Callback only: the `request_id` returned to the submitter, so the callback can be correlated |
 
 ```yaml
@@ -1038,6 +1039,56 @@ response:
 - Only these roots are recognized; other `{{…}}` text is left as is.
 - For callbacks the context is the submit request. A retrigger (`POST …/callback/{request_id}/retrigger`)
   only knows `{{request_id}}`; other placeholders render as `""` / `null` (see above).
+
+---
+
+## XML and other text
+
+Text that starts with `<` is XML. imnot sends it exactly as written, as `application/xml`, wherever a JSON payload or
+`body:` can go: every answer except `paginated`, webhooks, `pending:`, `fail:` and `error:`.
+
+```yaml
+- name: availability
+  pattern: static
+  endpoints:
+    - method: POST
+      path: /alderxml/availability
+      response:
+        status: 200
+        headers: {Content-Type: text/xml}      # optional
+        body: |
+          <AvailabilityResponse EchoToken="{{body.AvailabilityRequest.@EchoToken}}">
+            <Room Type="DBL" Available="3"/>
+          </AvailabilityResponse>
+```
+
+Upload one like any payload (`--data-binary` keeps the line breaks), or save it as `payloads/<datapoint>.xml`:
+
+```bash
+curl -X POST http://localhost:8000/imnot/admin/alderxml/reservation/payload --data-binary @reservation.xml
+```
+
+From Python, `set_payload("alderxml", "reservation", "<Reservation/>")`. With `payload_by`, the payload is still a JSON
+object, with the XML of each id as a string.
+
+**XML requests** can be used in `validate:`, `{{body.x}}` and `rate_limit.by`. The first name is the root element,
+attributes start with `@`, and namespace prefixes are left out:
+
+| In the request | Name |
+|---|---|
+| `<soap:Envelope><soap:Body><Search>…` | `body.Envelope.Body.Search` |
+| `<Search EchoToken="7">` | `body.Search.@EchoToken` |
+| The second `<Room>` of `<Search>` | `body.Search.Room.1` |
+| The text of an element that also has attributes | `body.Search.Guest.#text` |
+
+- Values put into XML by a placeholder or an [entity](#generated-data-entities) are escaped (`&` → `&amp;`).
+- The answer goes out in the encoding that the document declares, UTF-8 without one.
+- imnot does not check that your XML is well formed, so you can also test a broken answer.
+- A request with a DTD (`<!DOCTYPE …>`) is not read: its fields count as missing.
+- `validate:` checks the first level, which in XML is the root element.
+- The polling submit step gives its id in a header, or in JSON. A `callback` submit reads its URL from a header, or
+  from JSON.
+- Other text, such as CSV, needs its type: `headers: {Content-Type: text/csv}`. Without one it is a JSON string.
 
 ---
 
@@ -1290,7 +1341,8 @@ payload in the repo next to the YAML instead of uploading it on every run:
 partners/bookingco/
 ├── partner.yaml
 └── payloads/
-    └── charges.json        ← global payload for the "charges" datapoint
+    ├── charges.json        ← global payload for the "charges" datapoint
+    └── invoice.xml         ← the same, in XML
 ```
 
 - The file name is the datapoint name. The content is exactly what you would `POST` to
@@ -1298,7 +1350,7 @@ partners/bookingco/
 - Files are loaded as the **global** payload at `imnot start` and on every `POST /imnot/admin/reload`.
   They overwrite a global payload uploaded earlier for the same datapoint, so the repo stays the
   source of truth. Session payloads (`X-Imnot-Session`) are never touched.
-- A file with invalid JSON, a name that matches no datapoint, or a non-array `paginated` payload is
+- A file that is neither JSON nor XML, a second file for the same datapoint, a name that matches no datapoint, or a non-array `paginated` payload is
   skipped with a warning in the log; `imnot validate` reports it as an error.
 - Deleting a file does **not** clear the global payload it seeded (it lives in `imnot.db`). To reset
   it, upload a new one or delete `imnot.db`.

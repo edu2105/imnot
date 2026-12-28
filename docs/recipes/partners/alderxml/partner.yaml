@@ -1,0 +1,46 @@
+# Recipe: a booking system that speaks XML, in requests, answers and webhooks.
+# Text that starts with "<" is XML: imnot sends it as written.
+partner: alderxml
+description: Hotel booking system with an XML API (fictional)
+
+datapoints:
+  - name: availability
+    pattern: static
+    endpoints:
+      - method: POST
+        path: /alderxml/availability
+        validate:                            # reads XML requests too, by the name of the root element
+          body: {AvailabilityRequest: {required: true}}
+          error:
+            status: 400
+            body: <Error Code="400">{{message}}</Error>
+        response:
+          status: 200
+          headers: {Content-Type: text/xml; charset=utf-8}   # the default is application/xml
+          body: |                            # the answer repeats what the request said, as many XML APIs do
+            <?xml version="1.0" encoding="UTF-8"?>
+            <AvailabilityResponse EchoToken="{{body.AvailabilityRequest.@EchoToken}}">
+              <Hotel Code="{{body.AvailabilityRequest.Hotel.@Code}}">
+                <Room Type="DBL" Available="3"/>
+              </Hotel>
+            </AvailabilityResponse>
+
+  - name: reservation                        # its answer is payloads/reservation.xml, until a test sets another
+    pattern: fetch
+    endpoints:
+      - method: GET
+        path: /alderxml/reservations/current
+        response: {status: 200}
+
+  - name: reservation-created
+    pattern: callback
+    webhook: {}
+
+entities:
+  booking:
+    values:
+      id: "A-{{digits(6)}}"
+      guest: "{{first_name}} {{last_name}}"
+    payloads:
+      reservation: <Reservation Id="{{id}}"><Guest>{{guest}}</Guest></Reservation>
+      reservation-created: <ReservationCreated Id="{{id}}"/>

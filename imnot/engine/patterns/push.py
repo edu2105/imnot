@@ -38,6 +38,7 @@ import httpx
 from fastapi import BackgroundTasks, Request
 from fastapi.responses import JSONResponse, Response
 
+from imnot.engine.bodies import read_body, text_body
 from imnot.engine.egress import CallbackPolicy
 from imnot.engine.errors import validation_error_response
 from imnot.engine.metrics import Metrics, get_metrics
@@ -83,9 +84,8 @@ def make_push_handler(
         # Parse body unconditionally for push (always has a body when callback_url_field is set)
         parsed_body: Any = None
         if callback_url_field:
-            try:
-                parsed_body = await request.json()
-            except Exception:
+            parsed_body = await read_body(request)
+            if parsed_body is None:
                 return JSONResponse(status_code=400, content={"detail": "Invalid JSON body"})
             if not isinstance(parsed_body, dict):
                 return JSONResponse(
@@ -132,10 +132,7 @@ def make_push_handler(
 
         if parsed_body is None:
             # Header mode never needed the body; parse it anyway so {{body.x}} works in the callback.
-            try:
-                parsed_body = await request.json()
-            except Exception:
-                parsed_body = None
+            parsed_body = await read_body(request)
 
         session_id: str | None = request.headers.get("X-Imnot-Session")
         push_uuid = store.store_push_request(
@@ -224,7 +221,12 @@ async def fire_callback(
     request_kwargs: dict[str, Any] = {"json": payload}
     signature = delivery.get("signature")
     signed_body = b""
-    if signature:
+    text = text_body(payload, headers)
+    if text is not None:
+        signed_body = text[0]
+        headers = {k: v for k, v in headers.items() if k.lower() != "content-type"} | {"Content-Type": text[1]}
+        request_kwargs = {"content": signed_body}
+    elif signature:
         # Sign the exact bytes sent, so the receiver can verify them like a real partner webhook.
         signed_body = json.dumps(payload, separators=(",", ":")).encode()
         headers.setdefault("Content-Type", "application/json")

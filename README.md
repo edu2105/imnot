@@ -158,6 +158,7 @@ To run it next to your tests, in GitHub Actions or with testcontainers: [Running
 - **Every test has its own data.** Tests run in parallel against the same mock and never see each other's answers. The session travels in the base URL, the API key or a header, so it works with vendor SDKs too.
 - **The API can misbehave on purpose.** Slow answers, a `503` on the first calls and then a recovery, validation errors shaped like the real ones.
 - **Reproduce the bug from the support ticket.** Upload the exact response the real API gave, while the mock is running, and run your code against it.
+- **XML too.** Paste an XML answer where the JSON would go. The mock reads XML requests as well, SOAP included.
 - **You can assert on what your code sent.** Every request to the mock is recorded, with its body and headers (secrets redacted).
 
 [Recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) for the usual cases, each one a YAML file with a passing test.
@@ -165,7 +166,7 @@ To run it next to your tests, in GitHub Actions or with testcontainers: [Running
 ## Where it doesn't fit
 
 - **You want to record a real API and replay it.** There is no proxy or record mode.
-- **The API speaks XML or SOAP.** Responses are JSON only.
+- **You want the mock made from a WSDL, or one SOAP URL with many operations.** XML answers, requests and webhooks work, but one endpoint gives one answer.
 - **The answer must depend on the request's content.** imnot picks the answer by endpoint and session, not by matching on the body.
 - **You need several replicas.** State lives in one process; run one instance per team or per test run. There is no TLS either: put a reverse proxy in front.
 
@@ -183,7 +184,7 @@ With no `IMNOT_ADMIN_KEY` set (the default), the UI and the whole admin API are 
 |-------|-----|
 | Your first mock in 5 minutes | [docs/first-mock.md](https://github.com/edu2105/imnot/blob/main/docs/first-mock.md) |
 | From an OpenAPI or Swagger document | [docs/openapi.md](https://github.com/edu2105/imnot/blob/main/docs/openapi.md) |
-| Recipes: webhooks, invented reservations, rate limits, async export, OAuth + pagination, failures | [docs/recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) |
+| Recipes: webhooks, XML, invented reservations, rate limits, async export, OAuth + pagination, failures | [docs/recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) |
 | The six patterns (`oauth`, `static`, `fetch`, `polling`, `callback`, `paginated`) | [docs/patterns.md](https://github.com/edu2105/imnot/blob/main/docs/patterns.md) |
 | pytest fixtures & Python client | [docs/pytest.md](https://github.com/edu2105/imnot/blob/main/docs/pytest.md) |
 | Node, Java and other languages | [docs/other-languages.md](https://github.com/edu2105/imnot/blob/main/docs/other-languages.md) |

@@ -31,6 +31,7 @@ import yaml
 
 from imnot.api.server import create_app
 from imnot.config import ConfigError, load_config
+from imnot.engine.bodies import is_xml, parse_payload
 from imnot.engine.egress import CallbackPolicy
 from imnot.engine.session_store import SessionStore
 from imnot.loader.yaml_loader import PAYLOAD_PATTERNS, load_partners, load_payload_files, parse_partner_yaml
@@ -1085,7 +1086,7 @@ def payload_get(partner: str, datapoint: str, db: str) -> None:
     click.echo(f"Datapoint:  {datapoint}")
     click.echo(f"Updated at: {result['updated_at']}")
     click.echo()
-    click.echo(json.dumps(result["payload"], indent=2))
+    click.echo(result["payload"] if is_xml(result["payload"]) else json.dumps(result["payload"], indent=2))
 
 
 @payload.command("set")
@@ -1094,10 +1095,10 @@ def payload_get(partner: str, datapoint: str, db: str) -> None:
 @click.argument("file", type=click.Path(exists=True, dir_okay=False))
 @click.option("--db", default=str(DEFAULT_DB), show_default=True, help="Path to the SQLite database file.")
 def payload_set(partner: str, datapoint: str, file: str, db: str) -> None:
-    """Upload a global payload for PARTNER/DATAPOINT from a JSON FILE."""
+    """Upload a global payload for PARTNER/DATAPOINT from a JSON or XML FILE."""
     try:
-        data = json.loads(Path(file).read_text())
-    except json.JSONDecodeError as exc:
+        data = parse_payload(Path(file).read_bytes())
+    except ValueError as exc:
         click.echo(f"Invalid JSON in {file}: {exc}", err=True)
         raise SystemExit(1)
 

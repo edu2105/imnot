@@ -10,9 +10,10 @@ it. The tests run in imnot's own CI, so what you copy works.
 | **Limits how fast you may call it**, and you want proof that your code respects it | [tidechannel/partner.yaml](partners/tidechannel/partner.yaml) | [test_respects_rate_limits.py](test_respects_rate_limits.py) |
 | Runs an **export in the background**: submit, poll while it is `RUNNING`, download | [staylink/partner.yaml](partners/staylink/partner.yaml) | [test_async_export.py](test_async_export.py) |
 | Needs an **OAuth token** and returns a list **page by page with a cursor** | [ratesync/partner.yaml](partners/ratesync/partner.yaml) | [test_oauth_cursor_pagination.py](test_oauth_cursor_pagination.py) |
+| Speaks **XML**, in requests and answers | [alderxml/partner.yaml](partners/alderxml/partner.yaml) | [test_xml_api.py](test_xml_api.py) |
 | Answers **`503` or `429`** and then recovers | [flakyco/partner.yaml](partners/flakyco/partner.yaml) | [test_failures_and_rate_limits.py](test_failures_and_rate_limits.py) |
 
-All six partners are fictional.
+All seven partners are fictional.
 
 ## Using one
 

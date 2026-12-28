@@ -35,6 +35,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
+from imnot.engine.bodies import is_xml, xml_escape
+
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(([^(){}]*)\))?\s*\}\}")
 _OFFSET = re.compile(r"([+-]?\d+)\s*([mhdw])")
@@ -195,10 +197,14 @@ def _render(value: Any, resolve: Callable[[re.Match[str]], Any]) -> Any:
         found = resolve(whole)
         return value if found is whole else found
 
+    xml = is_xml(value)
+
     def text(match: re.Match[str]) -> str:
         found = resolve(match)
         if found is match:
             return match.group(0)
+        if xml:
+            return xml_escape(found)
         return found if isinstance(found, str) else json.dumps(found)
 
     return _PLACEHOLDER.sub(text, value)

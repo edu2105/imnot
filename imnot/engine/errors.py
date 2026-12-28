@@ -19,7 +19,7 @@ Placeholders (in string values of ``body`` and ``headers``):
   ``{{window}}`` (seconds)
 
 A placeholder from the other block (``{{message}}`` in ``rate_limit.error``) renders empty. In a
-header, a list value is joined with "; ".
+header or in XML, a list value is joined with "; ".
 """
 
 from __future__ import annotations
@@ -28,6 +28,8 @@ import re
 from typing import Any
 
 from fastapi.responses import JSONResponse, Response
+
+from imnot.engine.bodies import body_response, is_xml, xml_escape
 
 _PLACEHOLDER = re.compile(
     r"\{\{\s*(errors|message|retry_after|limit|remaining|used|reset|reset_after|reset_iso|rule|window)\s*\}\}"
@@ -44,6 +46,8 @@ def _render(value: Any, values: dict[str, Any]) -> Any:
     whole = _PLACEHOLDER.fullmatch(value.strip())
     if whole is not None and whole.group(1) in values:
         return values[whole.group(1)]
+    if is_xml(value):
+        return _PLACEHOLDER.sub(lambda m: xml_escape(_header_text(values.get(m.group(1), ""))), value)
     return _PLACEHOLDER.sub(lambda m: str(values.get(m.group(1), "")), value)
 
 
@@ -56,7 +60,7 @@ def _from_spec(spec: dict[str, Any], values: dict[str, Any], base_headers: dict[
     headers.update(render_headers(spec.get("headers") or {}, values))
     if "body" not in spec:
         return Response(status_code=spec["status"], headers=headers)  # no body, not a literal `null`
-    return JSONResponse(status_code=spec["status"], content=_render(spec["body"], values), headers=headers)
+    return body_response(spec["status"], _render(spec["body"], values), headers)
 
 
 def validation_error_response(validate: dict[str, Any] | None, errors: list[str]) -> Response:
