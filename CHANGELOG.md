@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.14.0] - 2026-12-28
+
+### Added
+
+- Asynchronous SOAP answers: a callback URL inside the XML, and an acknowledgement of your own ([9cdaf28](https://github.com/edu2105/imnot/commit/9cdaf2891b94c22e95b9f081f631e17a440758ae))
+- Several endpoints on one URL, told apart by the request with `match:` ([a56e2d4](https://github.com/edu2105/imnot/commit/a56e2d4994b7f8189bf284a8280dce915712d7a4))
+- XML in answers, requests, webhooks and payload files ([c221dda](https://github.com/edu2105/imnot/commit/c221dda32a1666c5af2be46fc29e3607deb9536e))
+
+### Fixed
+
+- Secrets inside XML requests are redacted in the request journal ([ea29430](https://github.com/edu2105/imnot/commit/ea29430307502f740f77c549cda8b7bfe958e8d8))
+
 ## [1.13.0] - 2026-12-27
 
 ### Added

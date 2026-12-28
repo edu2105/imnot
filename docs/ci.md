@@ -46,7 +46,7 @@ jobs:
           docker run -d --name imnot -p 127.0.0.1:8000:8000 \
             -v "$PWD/partners:/app/partners:ro" \
             -e IMNOT_STATELESS=1 -e IMNOT_STRICT=1 \
-            ghcr.io/edu2105/imnot:1.13.0
+            ghcr.io/edu2105/imnot:1.14.0
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/healthz
 
       - name: Run the tests
@@ -59,7 +59,7 @@ jobs:
         run: docker logs imnot
 ```
 
-- Pin the image version (the one on [PyPI](https://pypi.org/project/imnot/), e.g. `:1.13.0`), not `:latest`, so a new release does not change your CI.
+- Pin the image version (the one on [PyPI](https://pypi.org/project/imnot/), e.g. `:1.14.0`), not `:latest`, so a new release does not change your CI.
 - If `partners/` has a problem, the container exits, the `curl` step fails and `docker logs imnot`
   shows the validator's message.
 - The port is published on `127.0.0.1` only. There is no admin key here; do not publish the port
@@ -93,7 +93,7 @@ PARTNERS = Path(__file__).parent / "partners"
 @pytest.fixture(scope="session")
 def imnot():
     container = (
-        DockerContainer("ghcr.io/edu2105/imnot:1.13.0")
+        DockerContainer("ghcr.io/edu2105/imnot:1.14.0")
         .with_env("IMNOT_STATELESS", "1")
         .with_env("IMNOT_STRICT", "1")
         .with_volume_mapping(str(PARTNERS), "/app/partners", "ro")
