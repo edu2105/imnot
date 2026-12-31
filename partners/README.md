@@ -477,7 +477,8 @@ body field or header), stores the request, returns the configured status code wi
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `status` | No | `202` | HTTP status code returned to the submitter |
-| `callback_url_field` | One of these two | — | JSON body field in the submit request that contains the callback URL |
+| `body`, `headers` | No | `{"request_id": …}` | What the submit answers, with [templating](#response-templating). `body: ""` answers with nothing in it |
+| `callback_url_field` | One of these two | — | Body field of the submit request that contains the callback URL. It can be a path, also into XML: `Envelope.Header.ReplyTo.Address` |
 | `callback_url_header` | One of these two | — | Request header that contains the callback URL |
 | `callback_method` | No | `POST` | HTTP method used for the outbound callback |
 | `callback_delay_seconds` | No | `0` | Seconds to wait before firing the callback |
@@ -1080,6 +1081,27 @@ all with the same path, and tell each which requests it answers:
 - Each keeps its own payload, failures and rate limit, and the request journal says which one answered.
 - The endpoints that share a path must be of the same partner.
 
+**Asynchronous SOAP (WS-Addressing, HTNG).** The request says in `ReplyTo` where to send the answer, and the answer
+repeats its `MessageID` in `RelatesTo`. That is a `callback`:
+
+```yaml
+- name: update-rates
+  pattern: callback
+  endpoints:
+    - method: POST
+      path: /kestrelpms/soap
+      match: body.Envelope.Body.UpdateRatesRequest
+      response:
+        status: 202
+        body: ""                                             # an empty acknowledgement
+        callback_url_field: Envelope.Header.ReplyTo.Address
+        callback_headers: {Content-Type: text/xml; charset=utf-8}
+```
+
+Its payload is the answer, with `<wsa:RelatesTo>{{body.Envelope.Header.MessageID}}</wsa:RelatesTo>` in it. A `ReplyTo`
+that says `anonymous` asks for the answer in the same response, so this gets a `422`: use `fetch` or `static` for those.
+A complete example is in [the recipe](../docs/recipes/test_soap_single_url.py).
+
 ---
 
 ## XML and other text
@@ -1119,15 +1141,14 @@ attributes start with `@`, and namespace prefixes are left out:
 | `<soap:Envelope><soap:Body><Search>…` | `body.Envelope.Body.Search` |
 | `<Search EchoToken="7">` | `body.Search.@EchoToken` |
 | The second `<Room>` of `<Search>` | `body.Search.Room.1` |
-| The text of an element that also has attributes | `body.Search.Guest.#text` |
+| The text of `<Guest Id="3">Ana</Guest>`, with or without attributes | `body.Search.Guest` |
 
 - Values put into XML by a placeholder or an [entity](#generated-data-entities) are escaped (`&` → `&amp;`).
 - The answer goes out in the encoding that the document declares, UTF-8 without one.
 - imnot does not check that your XML is well formed, so you can also test a broken answer.
 - A request with a DTD (`<!DOCTYPE …>`) is not read: its fields count as missing.
 - `validate:` checks the first level, which in XML is the root element.
-- The polling submit step gives its id in a header, or in JSON. A `callback` submit reads its URL from a header, or
-  from JSON.
+- The polling submit step gives its id in a header, or in JSON.
 - Other text, such as CSV, needs its type: `headers: {Content-Type: text/csv}`. Without one it is a JSON string.
 
 ---

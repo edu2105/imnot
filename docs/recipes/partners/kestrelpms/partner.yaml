@@ -33,6 +33,18 @@ datapoints:
           status: 200
           headers: {Content-Type: text/xml; charset=utf-8}
 
+  - name: update-rates                       # asynchronous: the answer goes later to the address in ReplyTo
+    pattern: callback                        # what it sends is payloads/update-rates.xml
+    endpoints:
+      - method: POST
+        path: /kestrelpms/soap
+        match: body.Envelope.Body.UpdateRatesRequest
+        response:
+          status: 202
+          body: ""                           # the acknowledgement has nothing in it
+          callback_url_field: Envelope.Header.ReplyTo.Address
+          callback_headers: {Content-Type: text/xml; charset=utf-8}
+
   - name: anything-else                      # with no `match:`, it answers the messages above do not
     pattern: static
     endpoints:

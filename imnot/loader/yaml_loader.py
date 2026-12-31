@@ -76,6 +76,8 @@ _RESPONSE_KEYS: dict[str, set[str]] = {
     "paginated": {"status"},
     "callback": {
         "status",
+        "headers",
+        "body",
         "callback_url_field",
         "callback_url_header",
         "callback_method",
@@ -411,7 +413,7 @@ def _parse_endpoint(
     if status is not None and (isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599):
         raise ValueError(f"{where}: 'response.status' must be an HTTP status code between 100 and 599 (got {status!r})")
     _check_unknown_keys(response, _RESPONSE_KEYS[pattern], f"{where} response", warns)
-    if pattern == "fetch" and not isinstance(response.get("headers"), dict | None):
+    if pattern in ("fetch", "callback") and not isinstance(response.get("headers"), dict | None):
         raise ValueError(f"{where}: 'response.headers' must be a mapping")
     if pattern == "callback":
         _validate_callback_delivery(response, where)

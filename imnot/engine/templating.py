@@ -80,6 +80,8 @@ def _lookup(context: dict[str, Any], expr: str) -> Any:
             value = value[int(part)]
         else:
             return _MISSING
+    if isinstance(value, dict) and "#text" in value:  # an XML element with attributes too: its text
+        return value["#text"]
     return value
 
 
