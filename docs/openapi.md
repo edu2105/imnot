@@ -69,3 +69,18 @@ The command prints a note for whatever it left out or could not know. Usually:
 Not supported: answers that are not JSON, and references to documents on other servers (download a bundled one). Only
 the first success answer of each operation is imported; for the errors, use
 [`fail:`](../partners/README.md#failures-and-latency).
+
+## With no document: an AI assistant
+
+When there are only web pages or a PDF, paste this into your assistant:
+
+```
+I use imnot to mock external APIs for integration testing.
+Generate a partner.yaml file in imnot format for [service name].
+Schema reference: https://github.com/edu2105/imnot/blob/main/partners/README.md
+Endpoints, webhooks and rate limits to mock: [paste the documentation]
+Add an entities: block that generates the main objects, with the same ids in every payload.
+Output only the YAML — no code, no explanation.
+```
+
+Check the result with `imnot validate` before starting.

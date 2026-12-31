@@ -6,210 +6,90 @@
 
 **A stand-in for the third-party APIs your code depends on. For development, and for every kind of test.**
 
-imnot runs a mock of the partner's API that behaves like the real one, including the parts that are hard to fake: webhooks, polling jobs, OAuth tokens, paginated lists, rate limits and failures on purpose. You describe the API in one YAML file, or [import its OpenAPI document](https://github.com/edu2105/imnot/blob/main/docs/openapi.md). Your code only needs another base URL, in any language.
-
-| Use it for | What you get |
-|------------|--------------|
-| **Local development** | Work offline, with no credentials, and before the partner gives you access |
-| **Testing your API client** | Real HTTP requests and responses, instead of patched functions |
-| **Integration tests** | Each test sets its own answers, and they run in parallel |
-| **End-to-end and smoke tests** | Your whole application runs against it, in CI or in a staging environment, with fresh data each time |
-| **Failures you cannot ask the partner for** | Timeouts, `503`, `429`, unexpected answers, repeated webhooks |
-| **Checking what your code sends** | Every request is recorded: assert on the body, the headers and the partner's rate limit |
-| **Load tests** | Put your system under load without touching the partner's sandbox |
-| **Manual testing, demos and support** | Choose what the partner answers from a web UI, or replay the answer from a bug report |
-
-The name is what the mock would tell you: *"I'm not the real API."*
+Describe the API in one YAML file, or [import its OpenAPI document](https://github.com/edu2105/imnot/blob/main/docs/openapi.md), and point your code at imnot instead of the real thing. It works with any language, and it does the parts that are hard to fake: webhooks, polling jobs, OAuth, pagination, rate limits and failures.
 
 ![imnot demo: load the examples, upload an answer, run a polling flow and read the recorded requests](https://raw.githubusercontent.com/edu2105/imnot/main/docs/assets/demo.gif)
 
-## Quick start
+## Try it
 
 ```bash
-docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/edu2105/imnot
-# open http://localhost:8000/imnot/admin/ui and click "Load examples"
+pip install imnot       # Python 3.11+
+imnot start
 ```
 
-Or without Docker (Python 3.11+):
+Run it in an empty folder: it keeps its files there. Then open http://localhost:8000/imnot/admin/ui and click **Load examples**.
 
-```bash
-pipx install imnot      # or: pip install imnot, in a virtualenv
-imnot start             # same UI; `imnot init` first writes the examples as files you can edit
-```
+With Docker: `docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/edu2105/imnot`
 
-Have the partner's OpenAPI or Swagger document? This is the whole mock, ready to edit:
+## Your first mock
 
-```bash
-imnot import openapi partner-api.yaml      # a file or a URL; --only '/reservations*' for a part of it
-```
-
-## Example: a test with a webhook and invented data
-
-A (fictional) hotel system, HarbourPMS, sends a webhook for each new reservation, and your service then asks its API for the details, at most 5 times per second. This is the whole mock, in `partners/harbourpms/partner.yaml`:
+An API that prepares a report: you ask for it, it says "still running", and then you get it. Save this as `partners/reportco/partner.yaml`:
 
 ```yaml
-partner: harbourpms                # the API you are mocking
-rate_limits:
-  - {limit: 5, per: 1s, enforce: false}      # count, do not reject: the test checks it
-
+partner: reportco            # the API you are mocking
 datapoints:
-  - name: reservation-created      # the webhook
-    pattern: callback
-    webhook:
-      signature: {scheme: standard-webhooks, secret: whsec_c2VjcmV0}
-  - name: reservation              # the details
-    pattern: fetch
+  - name: report             # one thing it gives you
+    pattern: polling         # how it behaves: ask, wait, get the result
     endpoints:
-      - method: GET
-        path: /harbourpms/v1/reservations/{id}
-        response: {status: 200, payload_by: id}
-
-entities:
-  reservation:                     # what a reservation looks like, and where it shows up
-    values:
-      id: "R-{{digits(8)}}"
-      guest: "{{first_name}} {{last_name}}"
-      nights: "{{int(1, 7)}}"
-      check_in: "{{today(+10d)}}"
-      check_out: "{{date(check_in, nights)}}"
-      status: CONFIRMED
-    payloads:
-      reservation-created: {reservationId: "{{id}}"}
-      reservation: {id: "{{id}}", guest: "{{guest}}", from: "{{check_in}}", to: "{{check_out}}", status: "{{status}}"}
-    variants:
-      cancelled: {status: CANCELLED}
-```
-
-And the test. `pip install imnot` also installs a pytest plugin: it starts the mock for the test run and gives every test its own data. No `conftest.py` for imnot, nothing to start by hand.
-
-```python
-def test_new_and_cancelled_reservation(imnot_session, my_service):
-    # my_service is your code: it calls the API at imnot_session.base_url and listens for webhooks
-    booking = imnot_session.create("harbourpms", "reservation")
-    imnot_session.fire_webhook("harbourpms", "reservation-created", my_service.webhook_url)
-    assert my_service.reservations[booking["id"]]["to"] == booking["check_out"]
-
-    booking.update("cancelled")    # the same reservation, announced again
-    imnot_session.fire_webhook("harbourpms", "reservation-created", my_service.webhook_url)
-    assert my_service.reservations[booking["id"]]["status"] == "CANCELLED"
-
-    imnot_session.assert_within_rate_limits()
-```
-
-The [full recipe](https://github.com/edu2105/imnot/blob/main/docs/recipes/test_hotel_reservation_webhook.py) includes the service, with OAuth and signature checks. More about the fixtures: [pytest and Python client](https://github.com/edu2105/imnot/blob/main/docs/pytest.md).
-
-(Two words imnot uses everywhere: a **partner** is the external API you mock, a **datapoint** is one resource of it. More in [Your first mock in 5 minutes](https://github.com/edu2105/imnot/blob/main/docs/first-mock.md).)
-
-## From any language: an async API with curl
-
-imnot is an HTTP server, so your code can be in any language. Say it asks a (fictional) StayLink API for a report: it submits a job, then polls until the report is ready. In `partners/staylink/partner.yaml`:
-
-```yaml
-partner: staylink                  # the API you are mocking
-datapoints:
-  - name: report                   # one resource of that API
-    pattern: polling
-    endpoints:
-      - step: 1                    # submit: answers 202 with a new job id
+      - step: 1
         method: POST
-        path: /staylink/reports
-        response:
-          status: 202
-          generates_id: true
-          id_body_field: job_id
-      - step: 2                    # result: "still running" twice, then your payload
+        path: /reportco/reports
+        response: {status: 202, generates_id: true, id_body_field: job_id}
+      - step: 2
         method: GET
-        path: /staylink/reports/{id}
+        path: /reportco/reports/{id}
         response:
           status: 200
           returns_payload: true
-          pending:
-            times: 2
-            status: 202
-            body: {state: RUNNING}
+          pending: {times: 1, status: 202, body: {state: RUNNING}}
 ```
 
-Run `imnot start` next to `partners/`, tell the mock what the report looks like, and go through the flow (the comments are the status and body of each answer):
+Stop imnot if it is still running (Ctrl+C) and run `imnot start` in the folder that contains `partners/`. In another terminal, choose the answer and use the API:
 
 ```bash
-curl -X POST localhost:8000/imnot/admin/staylink/report/payload \
-     -H "Content-Type: application/json" -d '{"rows": 1204, "file": "report-2026-11.csv"}'
-# {"status":"ok","partner":"staylink","datapoint":"report"}
+# What the report will say
+curl localhost:8000/imnot/admin/reportco/report/payload -H "Content-Type: application/json" -d '{"rows": 1204}'
 
-curl -X POST localhost:8000/staylink/reports -H "Content-Type: application/json" -d '{"month": "2026-11"}'
-# 202  {"job_id":"539d290b-9b67-4e0d-8a03-69651d97dfbe"}
-
-curl localhost:8000/staylink/reports/539d290b-9b67-4e0d-8a03-69651d97dfbe
-# 202  {"state":"RUNNING"}
-curl localhost:8000/staylink/reports/539d290b-9b67-4e0d-8a03-69651d97dfbe
-# 202  {"state":"RUNNING"}
-curl localhost:8000/staylink/reports/539d290b-9b67-4e0d-8a03-69651d97dfbe
-# 200  {"rows":1204,"file":"report-2026-11.csv"}
+curl -X POST localhost:8000/reportco/reports      # {"job_id":"539d290b-…"}
+curl localhost:8000/reportco/reports/<job_id>     # {"state":"RUNNING"}
+curl localhost:8000/reportco/reports/<job_id>     # {"rows":1204}
 ```
 
-To run it next to your tests, in GitHub Actions or with testcontainers: [Running in CI](https://github.com/edu2105/imnot/blob/main/docs/ci.md).
+## In your tests
 
-## What it is good at
+With pytest there is nothing to start: `pip install imnot pytest`, and run `pytest` in the folder that contains `partners/`. Each test gets its own answers.
 
-- **Webhooks your real verification code accepts.** Signed like Stripe, Slack, GitHub, Shopify or Standard Webhooks, or in your own format. Sent after a request or whenever the test says so, retried when your endpoint fails, and the test sees what it answered.
-- **Async flows in one block of YAML.** Submit-then-poll with "not ready yet" answers, token endpoints, paginated lists.
-- **Data that agrees with itself.** One call invents a reservation (or a rate, or a guest) and puts it in every answer that mentions it, with dates that make sense. Give any value yourself, or repeat a failed run with its seed.
-- **Rate limits, both ways.** Per second or per day, per hotel or per credential, by weight, by concurrency… Have the mock answer `429` like the partner, or only count and report the peak and every request that went over.
-- **Every test has its own data.** Tests run in parallel against the same mock and never see each other's answers. The session travels in the base URL, the API key or a header, so it works with vendor SDKs too.
-- **The API can misbehave on purpose.** Slow answers, a `503` on the first calls and then a recovery, validation errors shaped like the real ones.
-- **Reproduce the bug from the support ticket.** Upload the exact response the real API gave, while the mock is running, and run your code against it.
-- **XML too.** Paste an XML answer where the JSON would go. The mock reads XML requests as well, SOAP included, with one URL for every message as in HTNG.
-- **You can assert on what your code sent.** Every request to the mock is recorded, with its body and headers (secrets redacted).
+```python
+import httpx
 
-[Recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) for the usual cases, each one a YAML file with a passing test.
+def test_report(imnot_session):
+    imnot_session.set_payload("reportco", "report", {"rows": 7})
+    api = imnot_session.base_url          # give this URL to your code
 
-## Where it doesn't fit
+    job = httpx.post(f"{api}/reportco/reports").json()["job_id"]
+    assert httpx.get(f"{api}/reportco/reports/{job}").json() == {"state": "RUNNING"}
+    assert httpx.get(f"{api}/reportco/reports/{job}").json() == {"rows": 7}
+```
 
-- **You want to record a real API and replay it.** There is no proxy or record mode.
-- **You want the mock made from a WSDL.** XML and SOAP work, but you write the answers.
-- **The answer needs logic.** An endpoint can answer each message of a single URL differently, and repeat values of the request, but there are no scripts.
-- **You need several replicas.** State lives in one process; run one instance per team or per test run. There is no TLS either: put a reverse proxy in front.
+Another language? See [Node, Java and others](https://github.com/edu2105/imnot/blob/main/docs/other-languages.md).
 
-## Admin UI
+## What else it can do
 
-The UI in the GIF is at `/imnot/admin/ui`: browse partners, upload payloads, run a flow, manage sessions, and create or edit a partner in a form (the Builder) instead of writing YAML. Generated data and the newer rate limit options are YAML only for now; the Builder keeps them when it saves.
+- **Webhooks**, signed like Stripe, Slack, GitHub or your own format, and retried.
+- **Failures on purpose:** timeouts, `503`, `429`, and then a recovery.
+- **Rate limits:** answer `429` like the real API, or check that your code stays under the limit.
+- **Invented data** that is consistent across every answer and webhook.
+- **JSON and XML**, SOAP included.
+- **A record of every request**, to check what your code sent.
 
-![The Builder: a partner as a form](https://raw.githubusercontent.com/edu2105/imnot/main/docs/assets/builder.png)
+Each one has a [recipe](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md): a mock and a test to copy.
 
-With no `IMNOT_ADMIN_KEY` set (the default), the UI and the whole admin API are open to anyone who can reach the port. Set a key before exposing imnot beyond your machine, and the UI will ask for it.
+**Not for you if** you want to record a real API and replay it, or the answers need custom logic.
+
+**Before sharing it on a network,** set `IMNOT_ADMIN_KEY`: without it, anyone who reaches the port can change the mock.
 
 ## Learn more
 
-| Topic | Doc |
-|-------|-----|
-| Your first mock in 5 minutes | [docs/first-mock.md](https://github.com/edu2105/imnot/blob/main/docs/first-mock.md) |
-| From an OpenAPI or Swagger document | [docs/openapi.md](https://github.com/edu2105/imnot/blob/main/docs/openapi.md) |
-| Recipes: webhooks, XML, invented reservations, rate limits, async export, OAuth + pagination, failures | [docs/recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) |
-| The six patterns (`oauth`, `static`, `fetch`, `polling`, `callback`, `paginated`) | [docs/patterns.md](https://github.com/edu2105/imnot/blob/main/docs/patterns.md) |
-| pytest fixtures & Python client | [docs/pytest.md](https://github.com/edu2105/imnot/blob/main/docs/pytest.md) |
-| Node, Java and other languages | [docs/other-languages.md](https://github.com/edu2105/imnot/blob/main/docs/other-languages.md) |
-| Running in CI (GitHub Actions, testcontainers) | [docs/ci.md](https://github.com/edu2105/imnot/blob/main/docs/ci.md) |
-| Generated data (`entities:`) | [partners/README.md#generated-data-entities](https://github.com/edu2105/imnot/blob/main/partners/README.md#generated-data-entities) |
-| Rate limits, enforced or checked | [partners/README.md#rate-limiting](https://github.com/edu2105/imnot/blob/main/partners/README.md#rate-limiting) |
-| Partner YAML reference | [partners/README.md](https://github.com/edu2105/imnot/blob/main/partners/README.md) |
-| Admin API reference | [docs/admin-api.md](https://github.com/edu2105/imnot/blob/main/docs/admin-api.md) |
-| CLI & configuration | [docs/cli.md](https://github.com/edu2105/imnot/blob/main/docs/cli.md) |
-| Docker & deployment | [docs/deployment.md](https://github.com/edu2105/imnot/blob/main/docs/deployment.md) |
-| Load Test | [docs/load-test.md](https://github.com/edu2105/imnot/blob/main/docs/load-test.md) |
-| What changed in each version | [CHANGELOG.md](https://github.com/edu2105/imnot/blob/main/CHANGELOG.md) |
-| Contributing | [CONTRIBUTING.md](https://github.com/edu2105/imnot/blob/main/CONTRIBUTING.md) |
+[First mock, step by step](https://github.com/edu2105/imnot/blob/main/docs/first-mock.md) · [Recipes](https://github.com/edu2105/imnot/blob/main/docs/recipes/README.md) · [YAML reference](https://github.com/edu2105/imnot/blob/main/partners/README.md) · [pytest](https://github.com/edu2105/imnot/blob/main/docs/pytest.md) · [Running in CI](https://github.com/edu2105/imnot/blob/main/docs/ci.md) · [All the docs](https://github.com/edu2105/imnot/tree/main/docs) · [Changelog](https://github.com/edu2105/imnot/blob/main/CHANGELOG.md) · [Contributing](https://github.com/edu2105/imnot/blob/main/CONTRIBUTING.md)
 
-## Writing the YAML with an AI assistant
-
-With an OpenAPI document, [import it](https://github.com/edu2105/imnot/blob/main/docs/openapi.md) first. When there are only web pages or a PDF, paste this into your assistant:
-
-```
-I use imnot to mock external APIs for integration testing.
-Generate a partner.yaml file in imnot format for [service name].
-Schema reference: https://github.com/edu2105/imnot/blob/main/partners/README.md
-Endpoints, webhooks and rate limits to mock: [paste the documentation]
-Add an entities: block that generates the main objects, with the same ids in every payload.
-Output only the YAML — no code, no explanation.
-```
-
-Check the result with `imnot validate` before starting.
+The name is what the mock would tell you: *"I'm not the real API."*
