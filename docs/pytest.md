@@ -91,6 +91,62 @@ Each entry of `requests()` is the one of [`GET /imnot/admin/requests`](admin-api
 (`method`, `path`, `query`, `headers`, `body`, `status`, `partner`, `datapoint`…) plus `json`: the body
 parsed as JSON, or `None` if it is empty or not JSON.
 
+## Example: a webhook and invented data
+
+A (fictional) hotel system, HarbourPMS, sends a webhook for each new reservation, and your service then asks its API for
+the details, at most 5 times per second. This is the whole mock, in `partners/harbourpms/partner.yaml`:
+
+```yaml
+partner: harbourpms                # the API you are mocking
+rate_limits:
+  - {limit: 5, per: 1s, enforce: false}      # count, do not reject: the test checks it
+
+datapoints:
+  - name: reservation-created      # the webhook
+    pattern: callback
+    webhook:
+      signature: {scheme: standard-webhooks, secret: whsec_c2VjcmV0}
+  - name: reservation              # the details
+    pattern: fetch
+    endpoints:
+      - method: GET
+        path: /harbourpms/v1/reservations/{id}
+        response: {status: 200, payload_by: id}
+
+entities:
+  reservation:                     # what a reservation looks like, and where it shows up
+    values:
+      id: "R-{{digits(8)}}"
+      guest: "{{first_name}} {{last_name}}"
+      nights: "{{int(1, 7)}}"
+      check_in: "{{today(+10d)}}"
+      check_out: "{{date(check_in, nights)}}"
+      status: CONFIRMED
+    payloads:
+      reservation-created: {reservationId: "{{id}}"}
+      reservation: {id: "{{id}}", guest: "{{guest}}", from: "{{check_in}}", to: "{{check_out}}", status: "{{status}}"}
+    variants:
+      cancelled: {status: CANCELLED}
+```
+
+And the test:
+
+```python
+def test_new_and_cancelled_reservation(imnot_session, my_service):
+    # my_service is your code: it calls the API at imnot_session.base_url and listens for webhooks
+    booking = imnot_session.create("harbourpms", "reservation")
+    imnot_session.fire_webhook("harbourpms", "reservation-created", my_service.webhook_url)
+    assert my_service.reservations[booking["id"]]["to"] == booking["check_out"]
+
+    booking.update("cancelled")    # the same reservation, announced again
+    imnot_session.fire_webhook("harbourpms", "reservation-created", my_service.webhook_url)
+    assert my_service.reservations[booking["id"]]["status"] == "CANCELLED"
+
+    imnot_session.assert_within_rate_limits()
+```
+
+The [full recipe](recipes/test_hotel_reservation_webhook.py) includes the service, with OAuth and signature checks.
+
 ## Things to know
 
 - **A session does not fall back to the global payload.** A request in a session only

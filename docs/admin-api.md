@@ -303,6 +303,9 @@ The embedded Admin UI is served at `GET /imnot/admin/ui`. It provides:
 - Run end-to-end endpoint tests including full polling flows
 - Manage active sessions (view and delete)
 - Hot-reload YAML without restarting
+- Create or edit a partner in a form (the Builder) instead of writing YAML. Generated data and the newer rate limit options are YAML only for now; the Builder keeps them when it saves
+
+![The Builder: a partner as a form](assets/builder.png)
 
 The UI is enabled by default. Configure under `[ui]` in `imnot.toml`:
 
